@@ -117,6 +117,7 @@ _script_env() { # node_root
     echo "DB_DUMP_SCRIPT=${SB}/bin/db_dump_stub.sh"
     echo "RESTORE_TEST_PATH=${root}/restore-test"
     echo "STATUS_FILE=${root}/last-backup.json"
+    echo "RESTORE_REFERENCE_PATH=${root}/restored-reference"
     # Per-test overrides, e.g. SCRIPT_ENV_EXTRA="DB_DUMP_SCRIPT=/path/to/failing.sh"
     # shellcheck disable=SC2086
     printf '%s\n' ${SCRIPT_ENV_EXTRA:-}
@@ -147,6 +148,11 @@ json_field() {
 # remote_backup_dir NODE_NAME: path of the single dated backup folder on the remote.
 remote_backup_dir() {
     echo "${REMOTE_DIR}/$1/$(backup_folders "$1" | tail -n 1)"
+}
+
+# tree_hash DIR: one hash of every file's path and content under DIR (to prove nothing changed).
+tree_hash() {
+    (cd "$1" && find . -type f | sort | while read -r f; do printf '%s ' "$f"; cksum < "$f"; done | cksum)
 }
 
 # backup_folders NODE_NAME: dated folders (not with-media) on the remote, one per line.

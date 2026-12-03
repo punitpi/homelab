@@ -38,7 +38,7 @@ help:
 	@echo "  make backup-log               - Show last 50 lines of backup log"
 	@echo "  make backup-status            - Check if backup is currently running"
 	@echo "  make backup-all               - Run backup on all nodes"
-	@echo "  make restore-latest           - Restore backup (DESTRUCTIVE - use FROM= for cross-node)"
+	@echo "  make restore-latest           - Restore app data and DB dumps (DESTRUCTIVE; stack files are not touched; FROM= for cross-node)"
 	@echo "  make restore-test             - Test restore to temp (use FROM= for cross-node)"
 	@echo ""
 	@echo "High Availability:"

@@ -226,19 +226,19 @@ ssh homelab@ub-friend-blue "ls -lh /tmp/rclone_restore_test/"
 
 #### Destructive Full Restore
 
-** WARNING: This will overwrite existing data!**
+** WARNING: This will overwrite existing application data!**
+
+The restore brings back **application data and database dumps only**. The deployed compose and env files in `/opt/stacks` belong to the repo and Ansible and are never overwritten, so a restore cannot change which image versions run. The backup's old copies of them are saved to `/opt/backups/restored-reference/stacks` (mode 0700) in case you need to look something up, for example a variable that was lost.
+
+Before it changes anything the script finds the newest backup for the source node and prints the node and folder it will use. If the node has no backups it exits non-zero without stopping any service. Backups are keyed by the inventory node name (`rpi-home`), not the OS hostname.
 
 ```bash
-# Stop all services first
-ssh homelab@merry "cd /opt/stacks/apps && docker compose down"
-ssh homelab@merry "cd /opt/stacks/base && docker compose down"
-
-# Restore from backup
+# Restore from backup (stops the stacks, restores data, asks for confirmation first)
 make restore-latest HOST=rpi-home
 
-# Restart services
-ssh homelab@merry "cd /opt/stacks/base && docker compose up -d"
-ssh homelab@merry "cd /opt/stacks/apps && docker compose up -d"
+# Redeploy the stacks from the repo, then the apps
+make deploy-base          # also recreates the app database roles (db_bootstrap.sh)
+make deploy-apps target=rpi-home
 
 # Verify services are running
 ssh homelab@merry "docker ps"

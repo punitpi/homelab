@@ -6,6 +6,8 @@ set -euo pipefail
 export RCLONE_CONFIG="${RCLONE_CONFIG:-/home/homelab/.config/rclone/rclone.conf}"
 STACKS_PATH="${STACKS_PATH:-/opt/stacks}"
 RESTORE_TEST_PATH="${RESTORE_TEST_PATH:-/tmp/rclone_restore_test}"
+# The backup's own copy of the stack and env files is kept here for reference only.
+RESTORE_REFERENCE_PATH="${RESTORE_REFERENCE_PATH:-/opt/backups/restored-reference}"
 
 # Load environment variables (local.env last to override common.env)
 export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
@@ -50,24 +52,31 @@ echo "=========================================="
 echo "Restore process started at $(date)"
 echo "=========================================="
 
+# --- Find the backup first, before anything is stopped or written ---
+# Only dated backup sets count (with-media sets are kept apart); the newest sorts last.
+LATEST_BACKUP=$(rclone lsd "${B2_REMOTE}/${RESTORE_SOURCE_HOST}" 2>/dev/null \
+    | awk '{print $NF}' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$' | sort | tail -n 1 || true)
+
+if [ -z "${LATEST_BACKUP}" ]; then
+    echo "ERROR: No backups found for node '${RESTORE_SOURCE_HOST}' under ${B2_REMOTE}."
+    echo "Backups are keyed by the inventory node name (e.g. rpi-home), not the OS hostname."
+    echo "Nothing was stopped or changed."
+    exit 1
+fi
+
+BACKUP_PATH="${B2_REMOTE}/${RESTORE_SOURCE_HOST}/${LATEST_BACKUP}"
+echo "Restoring onto node:  ${CURRENT_NODE}"
+echo "Source node:          ${RESTORE_SOURCE_HOST}"
+echo "Source backup folder: ${LATEST_BACKUP}"
+
 # --- Test Mode ---
 if [[ "$TEST_MODE" == "true" ]]; then
     echo "--- Running NON-DESTRUCTIVE test restore ---"
     TEST_PATH="${RESTORE_TEST_PATH}"
     mkdir -p ${TEST_PATH}
-
-    echo "Finding latest backup for host: ${RESTORE_SOURCE_HOST}"
-    LATEST_BACKUP=$(rclone lsd "${B2_REMOTE}/${RESTORE_SOURCE_HOST}" | grep -v "with-media" | tail -1 | awk '{print $NF}')
-
-    if [ -z "${LATEST_BACKUP}" ]; then
-        echo "ERROR: No backups found for host '${RESTORE_SOURCE_HOST}'"
-        exit 1
-    fi
-
-    echo "Latest backup found: ${LATEST_BACKUP}"
     echo "Restoring to temporary directory: ${TEST_PATH}"
 
-    rclone copy "${B2_REMOTE}/${RESTORE_SOURCE_HOST}/${LATEST_BACKUP}" "${TEST_PATH}" \
+    rclone copy "${BACKUP_PATH}" "${TEST_PATH}" \
         --progress \
         --log-level INFO
 
@@ -77,8 +86,11 @@ if [[ "$TEST_MODE" == "true" ]]; then
 fi
 
 # --- Destructive Restore ---
-echo "WARNING: This will restore data and may overwrite existing files!"
-echo "Restoring from host: ${RESTORE_SOURCE_HOST}"
+# Restores application data and database dumps only. The deployed compose files and env
+# files in ${STACKS_PATH} are owned by the repo and Ansible and are never overwritten
+# (restoring them once downgraded Traefik and dropped a database password).
+echo "WARNING: This will restore application data and database dumps and may overwrite existing files!"
+echo "Deployed stack and env files in ${STACKS_PATH} will NOT be touched."
 read -p "Are you sure you want to continue? (yes/no): " CONFIRM
 
 if [ "${CONFIRM}" != "yes" ]; then
@@ -92,26 +104,14 @@ docker compose -f "${STACKS_PATH}/apps/compose.yml" down 2>/dev/null || echo "Ap
 docker compose -f "${STACKS_PATH}/base/compose.yml" down 2>/dev/null || echo "Base stack not running."
 echo "Services stopped."
 
-# --- Find Latest Backup ---
-echo "Finding latest backup for host: ${RESTORE_SOURCE_HOST}"
-LATEST_BACKUP=$(rclone lsd "${B2_REMOTE}/${RESTORE_SOURCE_HOST}" | grep -v "with-media" | tail -1 | awk '{print $NF}')
-
-if [ -z "${LATEST_BACKUP}" ]; then
-    echo "ERROR: No backups found for host '${RESTORE_SOURCE_HOST}'"
-    exit 1
-fi
-
-echo "Latest backup found: ${LATEST_BACKUP}"
-BACKUP_PATH="${B2_REMOTE}/${RESTORE_SOURCE_HOST}/${LATEST_BACKUP}"
-
-# --- Restore Stacks ---
+# --- Keep the backup's stack and env files aside, for reference only ---
 if rclone lsd "${BACKUP_PATH}/stacks" > /dev/null 2>&1; then
-    echo "Restoring ${STACKS_PATH}..."
-    rclone copy "${BACKUP_PATH}/stacks" "${STACKS_PATH}" \
+    echo "Saving the backup's stack and env files for reference in ${RESTORE_REFERENCE_PATH}/stacks (not deployed)..."
+    mkdir -p "${RESTORE_REFERENCE_PATH}/stacks"
+    chmod 700 "${RESTORE_REFERENCE_PATH}" "${RESTORE_REFERENCE_PATH}/stacks"
+    rclone copy "${BACKUP_PATH}/stacks" "${RESTORE_REFERENCE_PATH}/stacks" \
         --progress \
         --log-level INFO
-else
-    echo "WARNING: No stacks directory found in backup, skipping."
 fi
 
 # --- Restore Application Data ---
@@ -142,9 +142,10 @@ echo "Restore process finished at $(date)"
 echo "=========================================="
 echo ""
 echo "Next steps:"
-echo "1. Manually verify the restored data in /opt/stacks"
-echo "2. If database dumps were restored, check ${DB_DUMP_PATH}"
-echo "3. Restart the stacks using:"
+echo "1. Redeploy from the repo (the stacks were not restored, so the repo stays the source of truth):"
 echo "   make deploy-base"
 echo "   make deploy-apps target=${CURRENT_NODE}"
+echo "   (deploy-base also recreates the app database roles via db_bootstrap.sh)"
+echo "2. If database dumps were restored, check ${DB_DUMP_PATH}"
+echo "3. The backup's old stack and env files are in ${RESTORE_REFERENCE_PATH}/stacks if you need to look something up."
 echo ""
