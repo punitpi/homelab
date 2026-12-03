@@ -76,3 +76,4 @@
     mode: '0755'
   loop:
     - code-server-init.sh
+    - db_bootstrap.sh

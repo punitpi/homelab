@@ -38,7 +38,7 @@ Homelab infrastructure-as-code: Ansible + Docker Compose on Raspberry Pis, Tails
 
 - **Names differ:** inventory `rpi-home` vs OS/Tailscale `merry`; the old `ub-house-green` device is dead. Backups are keyed by the **inventory** name (`NODE_NAME`), not the hostname. Tailscale must be running on the Mac for MagicDNS names to resolve.
 - **`restore_latest.sh` overwrites `/opt/stacks`**, including compose files and `.env`, with the backup's old copies. Run `make deploy-base` again after a restore. (This downgraded Traefik and dropped a DB password in Nov 2026.)
-- **Postgres init runs only on an empty data directory.** After a restore, app roles and databases (Paperless) must be created by hand until issue #3 lands. Never create a role from an unset or empty password variable.
+- **Postgres init runs only on an empty data directory.** App roles and databases (Paperless) are therefore created by `scripts/db_bootstrap.sh`, which every base deploy runs (or `make db-bootstrap HOST=<node>`). It refuses an empty or placeholder password. Add new database-backed apps to `DB_APPS` there.
 - **Traefik must be v3.6 or newer with Docker Engine 29+;** the compose file pins `traefik:v3.6`. Symptom of an old one: every hostname returns 404 and the log says `client version 1.24 is too old`.
 - **`rclone.conf` (B2 and crypt secrets) is not managed by Ansible.** It lives at `/home/homelab/.config/rclone/rclone.conf` on each node; copy it from another node when rebuilding.
 - **Retention keeps the last 7 backups by count,** so a fresh empty backup after a rebuild starts deleting the real ones (issue #7 replaces this). Archive real backups before running `make backup-now` on a rebuilt node.

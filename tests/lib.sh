@@ -59,6 +59,24 @@ EOF
     REMOTE_DIR="${SB}/remote/${REMOTE_ROOT_DIR}"
 }
 
+# install_docker_recorder: replaces the stub `docker` with one that logs every call's
+# arguments to $SB/docker.log and, for psql calls, saves stdin to $SB/psql.sql and the
+# BOOTSTRAP_PW environment variable to $SB/psql.pw.
+install_docker_recorder() {
+    cat > "${SB}/bin/docker" <<'EOF2'
+#!/bin/bash
+echo "$*" >> "${SB_LOG_DIR}/docker.log"
+case "$*" in
+    *psql*)
+        cat >> "${SB_LOG_DIR}/psql.sql"
+        printf '%s' "${BOOTSTRAP_PW:-}" > "${SB_LOG_DIR}/psql.pw"
+        ;;
+esac
+exit 0
+EOF2
+    chmod +x "${SB}/bin/docker"
+}
+
 # make_node NAME: stacks, appdata, db dump dir and env files for a fake node.
 make_node() {
     local name="$1" root="${SB}/nodes/$1"

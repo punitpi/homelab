@@ -125,3 +125,10 @@
   ansible.builtin.debug:
     var: compose_output
     verbosity: 1
+
+- name: Create or repair application databases in Postgres (idempotent; fails on an empty password)
+  ansible.builtin.command: '{{ STACKS_PATH }}/scripts/db_bootstrap.sh'
+  environment:
+    STACKS_PATH: '{{ STACKS_PATH }}'
+  changed_when: false
+  when: stack_name == 'base'

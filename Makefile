@@ -6,7 +6,7 @@ all: help
 # Variables
 ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 
-.PHONY: help validate test deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
+.PHONY: help validate test db-bootstrap deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
 
 help:
 	@echo "Homelab Management Commands"
@@ -23,6 +23,7 @@ help:
 	@echo "  make deploy-apps              - Deploy applications to specific RPi node"
 	@echo "  make deploy-cloud             - Deploy cloud proxy (Authentik, Uptime Kuma) to cloud-node"
 	@echo "  make deploy-backup-automation - Deploy automated backup cron jobs to all nodes"
+	@echo "  make db-bootstrap HOST=<node> - Create or repair app DB roles and databases (Paperless)"
 	@echo "  make deploy-rclone-mount      - Deploy rclone cloud storage mounts"
 	@echo "  make deploy-all               - Deploy everything (base + mounts + apps + backups)"
 	@echo ""
@@ -107,6 +108,14 @@ deploy-cloud:
 	@echo "Deploying cloud proxy services (Authentik, Uptime Kuma) to cloud-node..."
 	@echo "Note: Cloud proxy is optional. Traefik runs on RPi for Tailscale-only HTTPS."
 	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "cloud" --limit cloud_nodes --ask-vault-pass
+
+db-bootstrap:
+	@if [ -z "$(HOST)" ]; then \
+		echo "ERROR: Must specify HOST, e.g., 'make db-bootstrap HOST=rpi-home'"; \
+		exit 1; \
+	fi
+	@echo "Creating or repairing application databases on $(HOST)..."
+	@ansible $(HOST) -i inventory/hosts.ini -b -m command -a "/opt/stacks/scripts/db_bootstrap.sh" --ask-vault-pass
 
 deploy-backup-automation:
 	@echo "Deploying backup automation to all nodes..."

@@ -156,6 +156,8 @@ make deploy-base
 
 Traefik, PostgreSQL and Redis. Tailscale runs as a system service, not in Docker.
 
+Every base deploy ends by running `db_bootstrap.sh`, which creates the application database roles and databases (Paperless today) if they are missing and re-sets each role's password from `PAPERLESS_DB_PASSWORD`. It is safe to repeat, and it also covers a restored Postgres data directory, where the image skips first-run initialisation. It aborts, without creating anything, if a password is empty, missing or still the example placeholder. Run it on its own with `make db-bootstrap HOST=rpi-home`. To add an app, add `name:PASSWORD_VARIABLE` to `DB_APPS` in `scripts/db_bootstrap.sh`.
+
 ### 5.2 Apps (primary only)
 
 The apps play only deploys to a node whose `/opt/stacks/env/local.env` contains `APPS_ENABLED=true`. Set it on the primary once:
