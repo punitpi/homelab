@@ -157,7 +157,31 @@ ssh homelab@merry "systemctl --failed"
 ssh homelab@merry "grep 'Failed password' /var/log/auth.log | tail -n 20"
 ```
 
-### Backup Retention Management
+### Backup Retention
+
+`backup_now.sh` prunes only after the new backup has completed and been recorded, so a failed run never deletes anything. `backup_retention.py` decides what goes (it only plans; the script does the deleting). A set is kept if any of these holds:
+
+| Rule | Default | Variable |
+| --- | --- | --- |
+| It is the newest successful set | always | |
+| It is among the newest N successful sets, whatever their age | 3 | `RETENTION_MIN_KEEP` |
+| It is the newest of its calendar day, for recent days | 7 days | `RETENTION_DAILY_DAYS` |
+| It is the newest of its ISO week, for the weeks after that | 4 weeks | `RETENTION_WEEKLY_WEEKS` |
+| It is the newest of its month, for the months after that | 6 months | `RETENTION_MONTHLY_MONTHS` |
+| It holds a `.protected` marker | always | |
+
+What counts as a successful set: one with a `backup-status.json` (see Backup Status Record). A set with no record that is older than the oldest set that has one predates records ("legacy") and counts as successful. A set with no record that is newer than that never completed: it does not count, and is pruned once older than `RETENTION_INCOMPLETE_GRACE_HOURS` (48; a younger one may be a run in progress). With-media sets do not take part.
+
+**Sanity check.** If the new set is smaller than `RETENTION_MIN_SIZE_PERCENT` (50) of the previous successful set, nothing is pruned and the status record's `retention` field says `skipped: ...` with the sizes. This is what stops a nearly empty backup after a rebuild from evicting the real ones.
+
+**Protected sets.** A restore marks the set it restored from as protected, and the next backup on that node is tagged `baseline: true` in its record (the start of a new history after a rebuild). To pin a set by hand, or release one:
+
+```bash
+echo pinned | rclone rcat b2-crypt:rpi-homelab-backup/rpi-home/2026-12-03_03-00-01/.protected
+rclone deletefile b2-crypt:rpi-homelab-backup/rpi-home/2026-12-03_03-00-01/.protected
+```
+
+The `retention` field of the status record reports the outcome of the last run (`ok: pruned 2, kept 9`, `skipped: ...`, or `error: ...`, which also fails the run).
 
 ```bash
 # List backup contents
@@ -192,6 +216,9 @@ Every run of `backup_now.sh` leaves a JSON record, whether it succeeded or faile
 | `started`, `finished` | UTC, ISO-8601 (`2026-12-03T03:00:12Z`) |
 | `backup` | Backup folder name this record describes (empty when the run failed before one existed) |
 | `size_bytes`, `object_count` | Size and file count of the backup set as stored on the remote (not counting the record itself); 0 on failure |
+| `baseline` | `true` for the first backup after a restore (start of a new history) |
+| `restored_from` | For a baseline, the `node/folder` that was restored; otherwise `null` |
+| `retention` | Outcome of the retention step of this run (see Backup Retention); `null` on failure |
 | `error` | Why it failed, otherwise `null` |
 
 The script exits non-zero on any failure, so cron and `systemd-run` see it. A step that fails after the backup was uploaded (retention, Linode mirror) also exits non-zero, but the backup stays recorded as a success because the set itself is complete.

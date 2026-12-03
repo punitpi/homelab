@@ -20,12 +20,16 @@ RUN_ERROR=""
 RUN_BACKUP_FOLDER=""
 RUN_SIZE_BYTES=0
 RUN_OBJECT_COUNT=0
+RUN_BASELINE=false
+RUN_RESTORED_FROM=""
+RUN_RETENTION=""
+RESTORE_MARKER_FILE="${RESTORE_MARKER_FILE:-/opt/backups/restored-from.txt}"
 
 json_escape() { printf '%s' "$1" | tr '\n\r\t' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 
+json_or_null() { if [[ -n "$1" ]]; then printf '"%s"' "$(json_escape "$1")"; else printf null; fi; }
+
 write_status() { # path
-    local error_json=null
-    [[ -n "${RUN_ERROR}" ]] && error_json="\"$(json_escape "${RUN_ERROR}")\""
     # Temp file made by mktemp (random name, mode 0600) in the destination's own directory,
     # then renamed into place. No predictable path is ever opened, so a symlink planted in
     # a directory the homelab user owns cannot redirect this root-run write.
@@ -40,7 +44,10 @@ write_status() { # path
   "backup": "${RUN_BACKUP_FOLDER}",
   "size_bytes": ${RUN_SIZE_BYTES},
   "object_count": ${RUN_OBJECT_COUNT},
-  "error": ${error_json}
+  "baseline": ${RUN_BASELINE},
+  "restored_from": $(json_or_null "${RUN_RESTORED_FROM}"),
+  "retention": $(json_or_null "${RUN_RETENTION}"),
+  "error": $(json_or_null "${RUN_ERROR}")
 }
 JSON
     chmod 0644 "${tmp}"
@@ -165,6 +172,12 @@ echo "Backup complete."
 
 # --- Record what was written, then mark the backup folder complete ---
 RUN_BACKUP_FOLDER="$(basename "${BACKUP_PATH}")"
+# The first backup after a restore starts a new history: tag it so retention and humans can
+# tell it from the continuity of the node's old backups.
+if [[ -f "${RESTORE_MARKER_FILE}" ]]; then
+    RUN_BASELINE=true
+    RUN_RESTORED_FROM="$(head -n 1 "${RESTORE_MARKER_FILE}")"
+fi
 SIZE_JSON="$(rclone size --json "${BACKUP_PATH}")"
 RUN_OBJECT_COUNT="$(sed -n 's/.*"count":\([0-9]*\).*/\1/p' <<< "${SIZE_JSON}")"
 RUN_SIZE_BYTES="$(sed -n 's/.*"bytes":\([0-9]*\).*/\1/p' <<< "${SIZE_JSON}")"
@@ -183,6 +196,7 @@ rm -f "${STATUS_TMP}"
 # The backup set is complete from here on. A failure in a later step (retention, mirror)
 # still exits non-zero and is logged, but does not turn this backup into a failed one.
 write_status "${STATUS_FILE}"
+rm -f "${RESTORE_MARKER_FILE}"
 
 # --- Create Latest Symlink Marker ---
 echo "Creating 'latest' marker..."
@@ -192,16 +206,73 @@ echo "${TIMESTAMP}" | rclone rcat "${BACKUP_BASE_PATH}/LATEST.txt"
 echo "Recent backups:"
 rclone lsd "${BACKUP_BASE_PATH}" | tail -5
 
-# --- Cleanup Old Backups ---
-# Keep last 7 daily, 4 weekly, 6 monthly backups
-echo "Cleaning up old backups (keeping last 7 backups)..."
-BACKUP_COUNT=$(rclone lsd "${BACKUP_BASE_PATH}" | grep -v "with-media" | wc -l)
-if [ ${BACKUP_COUNT} -gt 7 ]; then
-    rclone lsd "${BACKUP_BASE_PATH}" | grep -v "with-media" | head -n $((BACKUP_COUNT - 7)) | awk '{print $NF}' | while read OLD_BACKUP; do
-        echo "Deleting old backup: ${OLD_BACKUP}"
-        rclone purge "${BACKUP_BASE_PATH}/${OLD_BACKUP}"
-    done
+# --- Retention ---
+# Decided by backup_retention.py (policy and rules documented there and in docs/OPERATIONS.md).
+# Runs only now, after this backup has completed, so a failed run never prunes anything.
+RETENTION_PLANNER="${RETENTION_PLANNER:-$(dirname "$0")/backup_retention.py}"
+
+apply_retention() {
+    local now folders files input="" f rec prot prev prev_size action why pruned=0 kept=0
+    [[ -f "${RETENTION_PLANNER}" ]] || { RUN_RETENTION="error: ${RETENTION_PLANNER} not found, nothing pruned"; return 1; }
+    now="$(date +%Y-%m-%d_%H-%M-%S)"
+    folders="$(rclone lsd "${BACKUP_BASE_PATH}" | awk '{print $NF}' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$')" \
+        || { RUN_RETENTION="error: could not list backups, nothing pruned"; return 1; }
+    files="$(rclone lsf -R --files-only --include '/*/backup-status.json' --include '/*/.protected' "${BACKUP_BASE_PATH}")" \
+        || { RUN_RETENTION="error: could not list backup records, nothing pruned"; return 1; }
+    while read -r f; do
+        [[ -n "${f}" ]] || continue
+        rec=no
+        prot=no
+        grep -qxF "${f}/backup-status.json" <<< "${files}" && rec=yes
+        grep -qxF "${f}/.protected" <<< "${files}" && prot=yes
+        input+="${f}"$'\t'"${rec}"$'\t'"${prot}"$'\n'
+    done <<< "${folders}"
+
+    # Size of the previous successful set, for the "suspiciously small" check.
+    prev="$(printf '%s' "${input}" | python3 -I "${RETENTION_PLANNER}" --now "${now}" --new "${RUN_BACKUP_FOLDER}" --previous)" \
+        || { RUN_RETENTION="error: planner failed, nothing pruned"; return 1; }
+    local size_args=()
+    if [[ "${prev}" != "-" ]]; then
+        prev_size="$(rclone cat "${BACKUP_BASE_PATH}/${prev}/backup-status.json" 2> /dev/null | sed -n 's/.*"size_bytes": *\([0-9]*\).*/\1/p')" || true
+        if [[ -z "${prev_size}" ]]; then # older set without a record: measure it
+            prev_size="$(rclone size --json "${BACKUP_BASE_PATH}/${prev}" 2> /dev/null | sed -n 's/.*"bytes":\([0-9]*\).*/\1/p')" || true
+        fi
+        [[ -z "${prev_size}" ]] || size_args=(--new-size "${RUN_SIZE_BYTES}" --previous-size "${prev_size}")
+    fi
+
+    local plan
+    plan="$(printf '%s' "${input}" | python3 -I "${RETENTION_PLANNER}" --now "${now}" --new "${RUN_BACKUP_FOLDER}" "${size_args[@]}")" \
+        || { RUN_RETENTION="error: planner failed, nothing pruned"; return 1; }
+
+    while IFS=$'\t' read -r action f why; do
+        case "${action}" in
+            REFUSE)
+                RUN_RETENTION="skipped: ${f}"
+                echo "RETENTION SKIPPED: ${f}"
+                return 0
+                ;;
+            PRUNE)
+                [[ "${f}" != "${RUN_BACKUP_FOLDER}" ]] || continue # never the backup just made
+                echo "Pruning ${f} (${why})"
+                rclone purge "${BACKUP_BASE_PATH}/${f}" || { RUN_RETENTION="error: could not prune ${f}"; return 1; }
+                pruned=$((pruned + 1))
+                ;;
+            KEEP) kept=$((kept + 1)) ;;
+        esac
+    done <<< "${plan}"
+    RUN_RETENTION="ok: pruned ${pruned}, kept ${kept}"
+}
+
+echo "Applying retention..."
+RETENTION_FAILED=false
+if [[ "${RUN_BACKUP_FOLDER}" == with-media_* ]]; then
+    RUN_RETENTION="skipped: with-media sets do not take part in retention"
+elif ! apply_retention; then
+    RETENTION_FAILED=true
+    echo "ERROR: ${RUN_RETENTION}"
 fi
+echo "Retention: ${RUN_RETENTION}"
+write_status "${STATUS_FILE}"
 
 # --- Optional: Copy to Linode Mirror ---
 if [[ "${1:-}" == "--copy-to-linode" ]]; then
@@ -219,3 +290,5 @@ fi
 echo "=========================================="
 echo "Backup finished at $(date)"
 echo "=========================================="
+# The backup itself is complete and recorded; a retention problem still fails the run so cron shows it.
+[[ "${RETENTION_FAILED}" == false ]] || exit 1

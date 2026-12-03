@@ -1,5 +1,8 @@
 # Homelab Infrastructure .gitignore
 
+# Python bytecode (from running scripts/*.py)
+__pycache__/
+
 # === SECRETS & SENSITIVE DATA ===
 # Never commit actual secrets
 env/secrets.env

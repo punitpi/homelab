@@ -8,6 +8,8 @@ STACKS_PATH="${STACKS_PATH:-/opt/stacks}"
 RESTORE_TEST_PATH="${RESTORE_TEST_PATH:-/tmp/rclone_restore_test}"
 # The backup's own copy of the stack and env files is kept here for reference only.
 RESTORE_REFERENCE_PATH="${RESTORE_REFERENCE_PATH:-/opt/backups/restored-reference}"
+# Left for the next backup, which tags itself as the post-rebuild baseline and removes it.
+RESTORE_MARKER_FILE="${RESTORE_MARKER_FILE:-/opt/backups/restored-from.txt}"
 
 # Load environment variables (local.env last to override common.env)
 export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
@@ -135,6 +137,13 @@ else
 fi
 
 echo "Restore complete."
+
+# --- Protect what was restored from; start a new history ---
+# The set we restored from must survive retention (it is the recovery point in use), and the
+# next backup on this node is tagged as a baseline.
+echo "restored onto ${CURRENT_NODE} at $(date)" | rclone rcat "${BACKUP_PATH}/.protected" \
+    || echo "WARNING: could not mark ${LATEST_BACKUP} as protected; do it by hand (docs/OPERATIONS.md)."
+echo "${RESTORE_SOURCE_HOST}/${LATEST_BACKUP}" > "${RESTORE_MARKER_FILE}"
 
 # --- Final Instructions ---
 echo "=========================================="

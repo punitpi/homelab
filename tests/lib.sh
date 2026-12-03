@@ -118,6 +118,7 @@ _script_env() { # node_root
     echo "RESTORE_TEST_PATH=${root}/restore-test"
     echo "STATUS_FILE=${root}/last-backup.json"
     echo "RESTORE_REFERENCE_PATH=${root}/restored-reference"
+    echo "RESTORE_MARKER_FILE=${root}/restored-from.txt"
     # Per-test overrides, e.g. SCRIPT_ENV_EXTRA="DB_DUMP_SCRIPT=/path/to/failing.sh"
     # shellcheck disable=SC2086
     printf '%s\n' ${SCRIPT_ENV_EXTRA:-}
@@ -165,10 +166,29 @@ hours_ago_stamp() {
     date -v-"$1"H +%Y-%m-%d_%H-%M-%S 2> /dev/null || date -d "$1 hours ago" +%Y-%m-%d_%H-%M-%S
 }
 
-# add_remote_backup NODE_NAME STAMP: a minimal backup set folder on the remote.
+# days_ago_stamp N HH: a backup-folder timestamp on the calendar date N days ago at HH:00:00.
+days_ago_stamp() {
+    local d
+    d="$(date -v-"$1"d +%Y-%m-%d 2> /dev/null || date -d "$1 days ago" +%Y-%m-%d)"
+    echo "${d}_$2-00-00"
+}
+
+# add_remote_backup NODE_NAME STAMP [BYTES] [verified|legacy]: a backup set folder on the
+# remote holding BYTES bytes of data (default 100). "verified" also stores the status
+# record that a completed run uploads; "legacy" (default) is a set with no record.
 add_remote_backup() {
-    mkdir -p "${REMOTE_DIR}/$1/$2/appdata"
-    echo "x" > "${REMOTE_DIR}/$1/$2/appdata/file"
+    local dir="${REMOTE_DIR}/$1/$2" bytes="${3:-100}"
+    mkdir -p "${dir}/appdata"
+    head -c "${bytes}" /dev/zero | tr '\0' 'x' > "${dir}/appdata/data.bin"
+    if [[ "${4:-legacy}" == verified ]]; then
+        printf '{"node":"%s","result":"success","started":"x","finished":"x","backup":"%s","size_bytes":%s,"object_count":1,"error":null}\n' \
+            "$1" "$2" "${bytes}" > "${dir}/backup-status.json"
+    fi
+}
+
+# protect_remote_backup NODE_NAME STAMP: marks a backup set as protected from pruning.
+protect_remote_backup() {
+    echo "pinned" > "${REMOTE_DIR}/$1/$2/.protected"
 }
 
 # --- Runner ---
