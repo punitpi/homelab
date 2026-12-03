@@ -26,7 +26,11 @@ json_escape() { printf '%s' "$1" | tr '\n\r\t' '   ' | sed -e 's/\\/\\\\/g' -e '
 write_status() { # path
     local error_json=null
     [[ -n "${RUN_ERROR}" ]] && error_json="\"$(json_escape "${RUN_ERROR}")\""
-    local tmp="$1.tmp.$$"
+    # Temp file made by mktemp (random name, mode 0600) in the destination's own directory,
+    # then renamed into place. No predictable path is ever opened, so a symlink planted in
+    # a directory the homelab user owns cannot redirect this root-run write.
+    local tmp
+    tmp="$(mktemp "$(dirname "$1")/.status.XXXXXX")" || return 1
     cat > "${tmp}" <<JSON
 {
   "node": "$(json_escape "${NODE_NAME:-unknown}")",
@@ -39,12 +43,14 @@ write_status() { # path
   "error": ${error_json}
 }
 JSON
-    mv "${tmp}" "$1"
+    chmod 0644 "${tmp}"
+    mv -f "${tmp}" "$1"
 }
 
 on_exit() {
     local rc=$?
     trap - EXIT
+    [[ -z "${STATUS_TMP:-}" ]] || rm -f "${STATUS_TMP}"
     if [[ "${RUN_RESULT}" != success ]]; then
         RUN_ERROR="${RUN_ERROR:-exited with status ${rc} at line ${LAST_LINE:-?}}"
         write_status "${STATUS_FILE}" || echo "WARNING: could not write ${STATUS_FILE}" >&2
