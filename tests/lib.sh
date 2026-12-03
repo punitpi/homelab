@@ -119,6 +119,7 @@ _script_env() { # node_root
     echo "STATUS_FILE=${root}/last-backup.json"
     echo "RESTORE_REFERENCE_PATH=${root}/restored-reference"
     echo "RESTORE_MARKER_FILE=${root}/restored-from.txt"
+    echo "DRILL_TMPDIR=${root}/scratch"
     # Per-test overrides, e.g. SCRIPT_ENV_EXTRA="DB_DUMP_SCRIPT=/path/to/failing.sh"
     # shellcheck disable=SC2086
     printf '%s\n' ${SCRIPT_ENV_EXTRA:-}

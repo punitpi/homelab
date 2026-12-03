@@ -121,7 +121,17 @@ ansible all -i inventory/hosts.ini -b -m reboot -a "reboot_timeout=300"
 ** Critical: Do this monthly!**
 
 ```bash
-# Run non-destructive restore test (restores to /tmp/rclone_restore_test/)
+# Restore drill: restores the newest backup of a node into a scratch directory, checks that a
+# database dump (valid gzip) and every expected appdata directory are present, prints the
+# backup's age and size, then removes the scratch copy. Never touches live data. Exits
+# non-zero if the backup is missing, empty, or fails any check.
+make restore-drill HOST=rpi-friend NODE=rpi-home     # run on rpi-friend, drilling rpi-home's backup
+
+# Output: one BACKUP line (node, folder, age_hours, size_bytes, files), then PASS/FAIL per check.
+# Expected appdata directories come from the deployed compose files; override with
+# DRILL_APPDATA_DIRS="paperless mealie". Scratch space defaults to /var/tmp (DRILL_TMPDIR).
+
+# Older, manual variant: restore to /tmp/rclone_restore_test/ and inspect by hand
 make restore-test HOST=rpi-friend
 
 # Verify restored data

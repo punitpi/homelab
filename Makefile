@@ -6,7 +6,7 @@ all: help
 # Variables
 ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 
-.PHONY: help validate test db-bootstrap backup-preflight deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
+.PHONY: help validate test db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
 
 help:
 	@echo "Homelab Management Commands"
@@ -25,6 +25,7 @@ help:
 	@echo "  make deploy-backup-automation - Deploy automated backup cron jobs to all nodes"
 	@echo "  make db-bootstrap HOST=<node> - Create or repair app DB roles and databases (Paperless)"
 	@echo "  make backup-preflight HOST=<node> [NODE=<node>] [MAX_AGE_HOURS=26] - Check the backup remote (read-only)"
+	@echo "  make restore-drill HOST=<node> [NODE=<node>] - Restore the newest backup to scratch, check it, clean up (monthly)"
 	@echo "  make deploy-rclone-mount      - Deploy rclone cloud storage mounts"
 	@echo "  make deploy-all               - Deploy everything (base + mounts + apps + backups)"
 	@echo ""
@@ -187,6 +188,18 @@ backup-preflight:
 		exit 1; \
 	fi; \
 	ssh homelab@$$ANSIBLE_HOST "/opt/backups/backup_preflight.sh $(NODE) $(if $(MAX_AGE_HOURS),--max-age-hours $(MAX_AGE_HOURS))"
+
+restore-drill:
+	@if [ -z "$(HOST)" ]; then \
+		echo "ERROR: Must specify HOST (the node to run on), e.g., 'make restore-drill HOST=rpi-friend NODE=rpi-home'"; \
+		exit 1; \
+	fi
+	@ANSIBLE_HOST=$$(grep "^$(HOST)" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
+	if [ -z "$$ANSIBLE_HOST" ]; then \
+		echo "ERROR: Could not resolve host $(HOST) in inventory/hosts.ini"; \
+		exit 1; \
+	fi; \
+	ssh -t homelab@$$ANSIBLE_HOST "sudo /opt/backups/restore_drill.sh $(NODE)"
 
 restore-latest:
 	@if [ -z "$(HOST)" ]; then \

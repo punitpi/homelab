@@ -17,6 +17,7 @@
       # Allow homelab user to run backup/restore scripts without password
       homelab ALL=(ALL) NOPASSWD: /opt/backups/backup_now.sh
       homelab ALL=(ALL) NOPASSWD: /opt/backups/restore_latest.sh
+      homelab ALL=(ALL) NOPASSWD: /opt/backups/restore_drill.sh
       homelab ALL=(ALL) NOPASSWD: /opt/backups/db_dump.sh
       homelab ALL=(ALL) NOPASSWD: /usr/bin/systemd-run
   become: true
@@ -34,6 +35,7 @@
     - restore_latest.sh
     - backup_preflight.sh
     - backup_retention.py
+    - restore_drill.sh
 
 - name: Create backup cron job for primary nodes
   ansible.builtin.cron:
