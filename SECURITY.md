@@ -138,17 +138,17 @@ PubkeyAuthentication yes        # Only SSH keys
 
 ### Backup Encryption
 
-**Restic Encryption:**
+**rclone crypt encryption** (`b2-crypt` remote):
 
-- AES-256 encryption
-- Password-based key derivation (scrypt)
-- Encrypted before upload to B2
+- File contents encrypted with XSalsa20-Poly1305; file and folder names are encrypted too
+- Encrypted on the node before upload to B2
 
 **Key Management:**
 
-- Store `RESTIC_PASSWORD` in password manager
+- The crypt `password` and `password2` live in `rclone.conf` on each node, never in the repository
+- Keep a copy of the whole `rclone.conf` in the password manager: without it the backups cannot be decrypted (see `docs/OPERATIONS.md`, "rclone Configuration Escrow")
 - Never share or commit to git
-- Use strong password (20+ characters)
+- Use strong passwords (20+ characters)
 
 ### Database Security
 

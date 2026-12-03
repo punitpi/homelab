@@ -21,7 +21,9 @@ Naming used throughout:
 - The restore itself caused two follow-on breakages (stale stack files overwrote the deployed ones). Both were fixed.
 - End state: all 10 app services respond, the dashboard loads over HTTPS, 9 Paperless documents were re-imported from an older B2 copy, and the real 2025 backups were archived so retention cannot delete them.
 
-## 2. The order that worked (use this as the runbook)
+## 2. The order that worked (as it happened; the current runbook is `docs/DISASTER-RECOVERY.md`)
+
+> Historical record. Steps 9 and 10 below describe the restore as it behaved then (it overwrote `/opt/stacks`). That has since been fixed; follow `docs/DISASTER-RECOVERY.md`, not this list.
 
 Run from the Mac in the repo unless a step says "on the Pi". Tailscale must be running on the Mac (`sudo tailscale up`).
 
@@ -122,4 +124,4 @@ Not verified:
 
 ## 7. Lessons (tracked in the spec)
 
-The defects above are scoped in GitHub issue #1 (monitored backups, safe retention, a restore that does not overwrite deployed stack files, idempotent DB role creation, a single rebuild runbook). `docs/DISASTER-RECOVERY.md` is stale (restic, FreshRSS, AdGuard) and should not be followed; use section 2 here until #1 replaces it.
+The defects above are scoped in GitHub issue #1 (monitored backups, safe retention, a restore that does not overwrite deployed stack files, idempotent DB role creation, a single rebuild runbook). `docs/DISASTER-RECOVERY.md` has since been rewritten as the single rebuild runbook.

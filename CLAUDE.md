@@ -15,7 +15,7 @@ Homelab infrastructure-as-code: Ansible + Docker Compose on Raspberry Pis, Tails
 
 ## Where to look
 
-- **Rebuilding or recovering a node, restoring from B2:** `docs/RECOVERY-LOG-2026-11-rpi-home.md` has the ordered steps that worked, plus every problem hit. `docs/DISASTER-RECOVERY.md` is **stale** (restic, FreshRSS, AdGuard): do not follow it.
+- **Rebuilding or recovering a node, restoring from B2:** `docs/DISASTER-RECOVERY.md` is the runbook (fresh OS to restored, final checklist, troubleshooting). `docs/RECOVERY-LOG-2026-11-rpi-home.md` is the history of the Nov 2026 rebuild it was derived from. The runbook has not yet been walked through on a spare node (issue #10).
 - **First-time setup of a node:** `docs/SETUP.md` (the README is now an overview and docs map).
 - **Rclone cloud mounts (audiobooks):** `docs/RCLONE-MOUNTS.md`
 - **Backup and restore code:** `scripts/backup_now.sh`, `scripts/restore_latest.sh`, `ansible/roles/backup-automation/`
