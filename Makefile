@@ -6,7 +6,7 @@ all: help
 # Variables
 ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 
-.PHONY: help validate deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
+.PHONY: help validate test deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
 
 help:
 	@echo "Homelab Management Commands"
@@ -15,6 +15,7 @@ help:
 	@echo ""
 	@echo "Validation & Testing:"
 	@echo "  make validate                 - Validate homelab setup"
+	@echo "  make test                     - Run the shell tests (backup/restore against a local remote; needs rclone only)"
 	@echo "  make check-health             - Check service health on all nodes"
 	@echo ""
 	@echo "Deployment:"
@@ -84,6 +85,9 @@ help:
 validate:
 	@echo "Running homelab setup validation..."
 	./scripts/validate_setup.sh
+
+test:
+	@bash tests/run.sh
 
 # --- Deployment Targets ---
 

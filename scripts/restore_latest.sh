@@ -1,14 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 
+# Locations default to production; tests/ points them at a sandbox.
 # Use homelab user's rclone config even when running as root
-export RCLONE_CONFIG=/home/homelab/.config/rclone/rclone.conf
+export RCLONE_CONFIG="${RCLONE_CONFIG:-/home/homelab/.config/rclone/rclone.conf}"
+STACKS_PATH="${STACKS_PATH:-/opt/stacks}"
+RESTORE_TEST_PATH="${RESTORE_TEST_PATH:-/tmp/rclone_restore_test}"
 
 # Load environment variables (local.env last to override common.env)
-export $(grep -v '^#' /opt/stacks/env/common.env | xargs)
-export $(grep -v '^#' /opt/stacks/env/secrets.env | xargs)
-if [ -f /opt/stacks/env/local.env ]; then
-    export $(grep -v '^#' /opt/stacks/env/local.env | xargs)
+export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
+export $(grep -v '^#' "${STACKS_PATH}/env/secrets.env" | xargs)
+if [ -f "${STACKS_PATH}/env/local.env" ]; then
+    export $(grep -v '^#' "${STACKS_PATH}/env/local.env" | xargs)
 fi
 
 # --- Configuration ---
@@ -50,7 +53,7 @@ echo "=========================================="
 # --- Test Mode ---
 if [[ "$TEST_MODE" == "true" ]]; then
     echo "--- Running NON-DESTRUCTIVE test restore ---"
-    TEST_PATH="/tmp/rclone_restore_test"
+    TEST_PATH="${RESTORE_TEST_PATH}"
     mkdir -p ${TEST_PATH}
 
     echo "Finding latest backup for host: ${RESTORE_SOURCE_HOST}"
@@ -85,8 +88,8 @@ fi
 
 # --- Stop Services ---
 echo "Stopping Docker stacks to prevent data corruption..."
-docker compose -f /opt/stacks/apps/compose.yml down 2>/dev/null || echo "Apps stack not running."
-docker compose -f /opt/stacks/base/compose.yml down 2>/dev/null || echo "Base stack not running."
+docker compose -f "${STACKS_PATH}/apps/compose.yml" down 2>/dev/null || echo "Apps stack not running."
+docker compose -f "${STACKS_PATH}/base/compose.yml" down 2>/dev/null || echo "Base stack not running."
 echo "Services stopped."
 
 # --- Find Latest Backup ---
@@ -103,8 +106,8 @@ BACKUP_PATH="${B2_REMOTE}/${RESTORE_SOURCE_HOST}/${LATEST_BACKUP}"
 
 # --- Restore Stacks ---
 if rclone lsd "${BACKUP_PATH}/stacks" > /dev/null 2>&1; then
-    echo "Restoring /opt/stacks..."
-    rclone copy "${BACKUP_PATH}/stacks" "/opt/stacks" \
+    echo "Restoring ${STACKS_PATH}..."
+    rclone copy "${BACKUP_PATH}/stacks" "${STACKS_PATH}" \
         --progress \
         --log-level INFO
 else

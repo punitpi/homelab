@@ -1,14 +1,19 @@
 #!/bin/bash
 set -euo pipefail
 
+# Locations default to production; tests/ points them at a sandbox.
 # Use homelab user's rclone config even when running as root
-export RCLONE_CONFIG=/home/homelab/.config/rclone/rclone.conf
+export RCLONE_CONFIG="${RCLONE_CONFIG:-/home/homelab/.config/rclone/rclone.conf}"
+STACKS_PATH="${STACKS_PATH:-/opt/stacks}"
+EXCLUDE_FILE="${EXCLUDE_FILE:-/opt/backups/rclone-excludes.txt}"
+LOG_FILE="${LOG_FILE:-/var/log/backup.log}"
+DB_DUMP_SCRIPT="${DB_DUMP_SCRIPT:-/opt/backups/db_dump.sh}"
 
 # Load environment variables (local.env last to override common.env)
-export $(grep -v '^#' /opt/stacks/env/common.env | xargs)
-export $(grep -v '^#' /opt/stacks/env/secrets.env | xargs)
-if [ -f /opt/stacks/env/local.env ]; then
-    export $(grep -v '^#' /opt/stacks/env/local.env | xargs)
+export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
+export $(grep -v '^#' "${STACKS_PATH}/env/secrets.env" | xargs)
+if [ -f "${STACKS_PATH}/env/local.env" ]; then
+    export $(grep -v '^#' "${STACKS_PATH}/env/local.env" | xargs)
 fi
 
 # --- Configuration ---
@@ -31,7 +36,6 @@ fi
 
 BACKUP_BASE_PATH="${B2_REMOTE}/${NODE_NAME}"
 BACKUP_PATH="${BACKUP_BASE_PATH}/${TIMESTAMP}"
-EXCLUDE_FILE="/opt/backups/rclone-excludes.txt"
 
 # Create exclude file
 cat > ${EXCLUDE_FILE} <<EOL
@@ -43,7 +47,6 @@ cat > ${EXCLUDE_FILE} <<EOL
 EOL
 
 # --- Log file ---
-LOG_FILE="/var/log/backup.log"
 exec 1> >(tee -a "${LOG_FILE}")
 exec 2>&1
 
@@ -54,11 +57,11 @@ echo "=========================================="
 
 # --- Run DB Dump ---
 echo "Running database dump script..."
-/opt/backups/db_dump.sh
+"${DB_DUMP_SCRIPT}"
 
 # --- Backup Sources ---
 BACKUP_SOURCES=(
-    "/opt/stacks"
+    "${STACKS_PATH}"
     "${APPDATA_PATH}"
     "${DB_DUMP_PATH}"
 )

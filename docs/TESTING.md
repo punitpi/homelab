@@ -892,6 +892,12 @@ ssh homelab@rpi-home "curl -s https://speed.cloudflare.com/__down?bytes=25000000
 
 ## Automated Testing
 
+### Shell test harness (`make test`)
+
+`make test` runs `tests/run.sh`, which runs the real `backup_now.sh` and `restore_latest.sh` against a throwaway local-directory rclone remote with a fake node (stacks, appdata, database dump, env files). It needs only bash and rclone: no network, Backblaze account or Docker. Production paths and the remote still come from the environment; the tests override them (`STACKS_PATH`, `RCLONE_CONFIG`, `EXCLUDE_FILE`, `LOG_FILE`, `DB_DUMP_SCRIPT`, `RESTORE_TEST_PATH`).
+
+Tests assert on external behaviour only (folders on the remote, files a restore leaves, exit codes). To add a case, add a `test_*` function to `tests/test_backup_restore.sh`; each runs in its own sandbox.
+
 ### Test 22: Continuous Validation
 
 Create automated test script:
