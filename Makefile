@@ -6,7 +6,7 @@ all: help
 # Variables
 ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 
-.PHONY: help validate test db-bootstrap deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
+.PHONY: help validate test db-bootstrap backup-preflight deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
 
 help:
 	@echo "Homelab Management Commands"
@@ -24,6 +24,7 @@ help:
 	@echo "  make deploy-cloud             - Deploy cloud proxy (Authentik, Uptime Kuma) to cloud-node"
 	@echo "  make deploy-backup-automation - Deploy automated backup cron jobs to all nodes"
 	@echo "  make db-bootstrap HOST=<node> - Create or repair app DB roles and databases (Paperless)"
+	@echo "  make backup-preflight HOST=<node> [NODE=<node>] [MAX_AGE_HOURS=26] - Check the backup remote (read-only)"
 	@echo "  make deploy-rclone-mount      - Deploy rclone cloud storage mounts"
 	@echo "  make deploy-all               - Deploy everything (base + mounts + apps + backups)"
 	@echo ""
@@ -174,6 +175,18 @@ backup-all:
 	@echo "Running backup on all nodes..."
 	@ansible all -i inventory/hosts.ini -m shell -a "sudo /opt/backups/backup_now.sh" --ask-vault-pass
 	@echo "Backup complete on all nodes"
+
+backup-preflight:
+	@if [ -z "$(HOST)" ]; then \
+		echo "ERROR: Must specify HOST (the node to run on), e.g., 'make backup-preflight HOST=rpi-home'"; \
+		exit 1; \
+	fi
+	@ANSIBLE_HOST=$$(grep "^$(HOST)" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
+	if [ -z "$$ANSIBLE_HOST" ]; then \
+		echo "ERROR: Could not resolve host $(HOST) in inventory/hosts.ini"; \
+		exit 1; \
+	fi; \
+	ssh homelab@$$ANSIBLE_HOST "/opt/backups/backup_preflight.sh $(NODE) $(if $(MAX_AGE_HOURS),--max-age-hours $(MAX_AGE_HOURS))"
 
 restore-latest:
 	@if [ -z "$(HOST)" ]; then \

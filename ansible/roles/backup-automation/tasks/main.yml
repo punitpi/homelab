@@ -32,6 +32,7 @@
     - backup_now.sh
     - db_dump.sh
     - restore_latest.sh
+    - backup_preflight.sh
 
 - name: Create backup cron job for primary nodes
   ansible.builtin.cron:

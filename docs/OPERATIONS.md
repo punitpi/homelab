@@ -75,6 +75,10 @@ All services are accessed via Tailscale (MagicDNS hostnames or direct ports):
 ### Check Backup Status
 
 ```bash
+# One command: confirms the remote decrypts, lists every node folder, shows each node's
+# newest backup and its age, and warns when one is older than 26 hours (read-only)
+make backup-preflight HOST=rpi-home            # add NODE=rpi-friend to check one node, MAX_AGE_HOURS=48 to change the threshold
+
 # View recent backup logs
 ssh homelab@merry "tail -n 100 /var/log/backup.log"
 
@@ -176,6 +180,15 @@ make backup-now HOST=rpi-home
 # Backup all nodes
 make backup-all
 ```
+
+### rclone Configuration Escrow
+
+Every backup is encrypted with an rclone crypt remote, so the backups are unreadable without the node's `rclone.conf` (B2 key plus the crypt `password` and `password2`). The file is not in the repository and Ansible does not manage it. It must exist in two places other than the node it protects:
+
+1. The same file on the other node (`/home/homelab/.config/rclone/rclone.conf`). Do not rely on this alone: a rebuild of both nodes, or a standby copy that predates a change, loses it.
+2. A password-manager entry holding the complete `rclone.conf` text, with a note of which B2 bucket and crypt remote it belongs to. This is the copy that survives losing both nodes. Update it whenever the file changes (new remote, rotated key).
+
+No secret belongs in this repository, issues or chat. To prove a copy is good, put it on a node and run `make backup-preflight HOST=<node>`: it fails if the remote cannot be read or decrypted, and a `bad PKCS#7 padding` error means the crypt password or salt is wrong.
 
 ### View Backup History
 

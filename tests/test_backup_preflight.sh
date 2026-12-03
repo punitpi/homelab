@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Tests for scripts/backup_preflight.sh: read-only listing of node folders and the
+# newest backup age per node, a warning when it is stale, failure when unreadable.
+
+# shellcheck source=tests/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+# run_preflight [args...]: sets PREFLIGHT_RC, output in $SB/preflight.out
+run_preflight() {
+    PREFLIGHT_RC=0
+    env RCLONE_CONFIG="${SB}/rclone.conf" RCLONE_REMOTE_NAME="${REMOTE_NAME}" \
+        bash "${SCRIPTS_DIR}/backup_preflight.sh" "$@" > "${SB}/preflight.out" 2>&1 || PREFLIGHT_RC=$?
+}
+
+mentions() { grep -q -- "$1" "${SB}/preflight.out"; }
+
+test_lists_every_node_with_newest_backup_age() {
+    add_remote_backup rpi-a "$(hours_ago_stamp 30)"
+    add_remote_backup rpi-a "$(hours_ago_stamp 2)"
+    add_remote_backup rpi-b "$(hours_ago_stamp 5)"
+    run_preflight
+    assert_eq "${PREFLIGHT_RC}" 0 "fresh backups exit 0"
+    mentions "rpi-a" || fail "lists rpi-a"
+    mentions "rpi-b" || fail "lists rpi-b"
+    mentions "$(hours_ago_stamp 2 | cut -d_ -f1)" || fail "shows the newest backup of rpi-a, not an older one"
+}
+
+test_warns_loudly_when_newest_backup_is_older_than_threshold() {
+    add_remote_backup rpi-a "$(hours_ago_stamp 60)"
+    add_remote_backup rpi-b "$(hours_ago_stamp 3)"
+    run_preflight
+    mentions "WARNING.*rpi-a" || fail "warns about the stale node"
+    ! mentions "WARNING.*rpi-b" || fail "must not warn about the fresh node"
+}
+
+test_threshold_is_configurable() {
+    add_remote_backup rpi-a "$(hours_ago_stamp 10)"
+    run_preflight --max-age-hours 6
+    mentions "WARNING.*rpi-a" || fail "10 hours old is stale against a 6 hour threshold"
+    run_preflight --max-age-hours 12
+    ! mentions "WARNING" || fail "10 hours old is fresh against a 12 hour threshold"
+}
+
+test_with_media_sets_do_not_count_as_the_newest_backup() {
+    add_remote_backup rpi-a "$(hours_ago_stamp 60)"
+    mkdir -p "${REMOTE_DIR}/rpi-a/with-media_$(hours_ago_stamp 1)/appdata"
+    run_preflight
+    mentions "WARNING.*rpi-a" || fail "a recent with-media set must not hide a stale normal backup"
+}
+
+test_a_node_with_no_backups_is_reported() {
+    mkdir -p "${REMOTE_DIR}/rpi-empty"
+    run_preflight
+    mentions "WARNING.*rpi-empty" || fail "warns that a node folder has no backups"
+}
+
+test_only_the_named_node_is_checked() {
+    add_remote_backup rpi-a "$(hours_ago_stamp 2)"
+    add_remote_backup rpi-b "$(hours_ago_stamp 2)"
+    run_preflight rpi-a
+    mentions "^rpi-a " || fail "checks the named node"
+    ! mentions "^rpi-b " || fail "does not report other nodes"
+}
+
+test_fails_when_the_remote_cannot_be_read() {
+    printf '' > "${SB}/rclone.conf" # remote no longer defined
+    run_preflight
+    [[ ${PREFLIGHT_RC} -ne 0 ]] || fail "unreadable remote must exit non-zero"
+}
+
+test_fails_for_an_unknown_node() {
+    add_remote_backup rpi-a "$(hours_ago_stamp 2)"
+    run_preflight rpi-nope
+    [[ ${PREFLIGHT_RC} -ne 0 ]] || fail "unknown node must exit non-zero"
+}
+
+test_is_read_only() {
+    add_remote_backup rpi-a "$(hours_ago_stamp 2)"
+    local before after
+    before="$(cd "${SB}/remote" && find . | sort | xargs ls -ld | awk '{print $NF, $5}' | cksum)"
+    run_preflight
+    after="$(cd "${SB}/remote" && find . | sort | xargs ls -ld | awk '{print $NF, $5}' | cksum)"
+    assert_eq "${after}" "${before}" "remote contents are unchanged"
+}
+
+run_tests

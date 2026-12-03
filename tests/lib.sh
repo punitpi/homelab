@@ -140,6 +140,17 @@ backup_folders() {
     ls -1 "${REMOTE_DIR}/$1" 2> /dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$' || true
 }
 
+# hours_ago_stamp N: a backup-folder timestamp (YYYY-MM-DD_HH-MM-SS, local time) N hours ago.
+hours_ago_stamp() {
+    date -v-"$1"H +%Y-%m-%d_%H-%M-%S 2> /dev/null || date -d "$1 hours ago" +%Y-%m-%d_%H-%M-%S
+}
+
+# add_remote_backup NODE_NAME STAMP: a minimal backup set folder on the remote.
+add_remote_backup() {
+    mkdir -p "${REMOTE_DIR}/$1/$2/appdata"
+    echo "x" > "${REMOTE_DIR}/$1/$2/appdata/file"
+}
+
 # --- Runner ---
 
 # run_tests: runs every function named test_* in the calling file, each in its own

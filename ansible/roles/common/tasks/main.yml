@@ -66,6 +66,7 @@
     - backup_now.sh
     - db_dump.sh
     - restore_latest.sh
+    - backup_preflight.sh
 
 - name: Copy application init scripts
   ansible.builtin.copy:
