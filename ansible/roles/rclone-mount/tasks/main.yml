@@ -6,6 +6,24 @@
     update_cache: yes
   become: true
 
+- name: Require an arm64 node for the pinned rclone package
+  ansible.builtin.assert:
+    that: ansible_architecture == 'aarch64'
+    fail_msg: "rclone .deb is pinned for arm64 only; add a checksum for {{ ansible_architecture }} in defaults/main.yml"
+
+- name: Download rclone {{ rclone_version }} .deb
+  ansible.builtin.get_url:
+    url: "https://downloads.rclone.org/v{{ rclone_version }}/rclone-v{{ rclone_version }}-linux-arm64.deb"
+    dest: "/tmp/rclone-v{{ rclone_version }}-linux-arm64.deb"
+    checksum: "sha256:{{ rclone_deb_sha256_arm64 }}"
+    mode: '0644'
+
+- name: Install rclone {{ rclone_version }} (replaces distro package)
+  ansible.builtin.apt:
+    deb: "/tmp/rclone-v{{ rclone_version }}-linux-arm64.deb"
+    state: present
+  become: true
+
 - name: Enable user_allow_other in fuse.conf
   ansible.builtin.lineinfile:
     path: /etc/fuse.conf

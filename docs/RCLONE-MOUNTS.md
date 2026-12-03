@@ -1,6 +1,6 @@
 # Rclone Cloud Mounts
 
-**Purpose:** Stream media from cloud storage (Backblaze B2) without downloading entire libraries.
+**Purpose:** Stream media from cloud storage (Filen) without downloading entire libraries.
 
 **Architecture:**
 - Rclone mounts cloud storage paths as local filesystem via FUSE
@@ -14,7 +14,11 @@
 - `ansible/roles/rclone-mount/` - Ansible role for deployment
 
 **Current Mounts:**
-- **Audiobooks**: `b2-crypt:data/media/audiobooks` → `/mnt/audiobooks` (used by audiobookshelf)
+- **Audiobooks**: `filen-crypt:/audiobooks` → `/mnt/audiobooks` (used by audiobookshelf). Moved from B2 to Filen on 2026-04-16; B2 no longer has a copy.
+
+**Prerequisites on each node (not managed by Ansible, see `docs/RECOVERY-LOG-2026-11-rpi-home.md`):**
+- `~/.config/rclone/rclone.conf` must contain `[filen]` (Filen login) and `[filen-crypt]` (crypt over `filen:homelab-backup`, with the crypt `password` and `password2`). Copying the file from another node is not enough: the standby's copy predates Filen. Verify with `rclone lsd filen-crypt:/`, which should list `audiobooks`. A `bad PKCS#7 padding` notice means the crypt password or salt is wrong.
+- rclone 1.76 or newer: Filen support is not in the 1.60 that Debian ships. The `rclone-mount` role installs a pinned official `.deb`; `rclone selfupdate` does not work on the distro build.
 
 **Cache Configuration:**
 - **Mode**: `vfs-cache-mode full` - Caches entire files for best streaming performance

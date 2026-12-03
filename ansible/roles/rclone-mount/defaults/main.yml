@@ -1,0 +1,6 @@
+---
+# Debian/Raspberry Pi OS ship rclone 1.60, which has no Filen backend (the
+# audiobooks live on Filen). Install the official .deb instead; it replaces
+# the distro package in place, so /usr/bin/rclone stays the path the unit uses.
+rclone_version: "1.76.0"
+rclone_deb_sha256_arm64: "c486d404ecbc4bb3d54052a0efaf9e652cf0d2c645e4523f7a2aefa112fe029c"
