@@ -6,7 +6,7 @@ all: help
 # Variables
 ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 
-.PHONY: help validate test db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
+.PHONY: help validate test check install-hooks db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
 
 help:
 	@echo "Homelab Management Commands"
@@ -16,6 +16,8 @@ help:
 	@echo "Validation & Testing:"
 	@echo "  make validate                 - Validate homelab setup"
 	@echo "  make test                     - Run the shell tests (backup/restore against a local remote; needs rclone only)"
+	@echo "  make check                    - Run every guardrail check (shellcheck, ansible-lint, validate in CI mode, tests)"
+	@echo "  make install-hooks            - Run those checks before every commit"
 	@echo "  make check-health             - Check service health on all nodes"
 	@echo ""
 	@echo "Deployment:"
@@ -91,6 +93,13 @@ validate:
 
 test:
 	@bash tests/run.sh
+
+check:
+	@./scripts/ci_checks.sh
+
+install-hooks:
+	git config core.hooksPath .githooks
+	@echo "Pre-commit hook enabled: commits now run scripts/ci_checks.sh (bypass once with git commit --no-verify)"
 
 # --- Deployment Targets ---
 

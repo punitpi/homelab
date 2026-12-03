@@ -3,7 +3,7 @@
   ansible.builtin.apt:
     name: fuse3
     state: present
-    update_cache: yes
+    update_cache: true
   become: true
 
 - name: Require an arm64 node for the pinned rclone package
@@ -11,14 +11,14 @@
     that: ansible_architecture == 'aarch64'
     fail_msg: "rclone .deb is pinned for arm64 only; add a checksum for {{ ansible_architecture }} in defaults/main.yml"
 
-- name: Download rclone {{ rclone_version }} .deb
+- name: Download the rclone .deb for the pinned version
   ansible.builtin.get_url:
     url: "https://downloads.rclone.org/v{{ rclone_version }}/rclone-v{{ rclone_version }}-linux-arm64.deb"
     dest: "/tmp/rclone-v{{ rclone_version }}-linux-arm64.deb"
     checksum: "sha256:{{ rclone_deb_sha256_arm64 }}"
     mode: '0644'
 
-- name: Install rclone {{ rclone_version }} (replaces distro package)
+- name: Install the pinned rclone version (replaces the distro package)
   ansible.builtin.apt:
     deb: "/tmp/rclone-v{{ rclone_version }}-linux-arm64.deb"
     state: present
@@ -29,7 +29,7 @@
     path: /etc/fuse.conf
     regexp: '^#?user_allow_other'
     line: 'user_allow_other'
-    create: yes
+    create: true
     owner: root
     group: root
     mode: '0644'
@@ -83,9 +83,9 @@
 - name: Enable and start rclone-audiobooks service
   ansible.builtin.systemd:
     name: rclone-audiobooks
-    enabled: yes
+    enabled: true
     state: started
-    daemon_reload: yes
+    daemon_reload: true
   become: true
 
 - name: Wait for mount to be available

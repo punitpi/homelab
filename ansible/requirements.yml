@@ -1,0 +1,4 @@
+---
+# Collections the roles use. Install with: ansible-galaxy collection install -r ansible/requirements.yml
+collections:
+  - name: community.docker

@@ -21,7 +21,7 @@ Homelab infrastructure-as-code: Ansible + Docker Compose on Raspberry Pis, Tails
 - **Backup and restore code:** `scripts/backup_now.sh`, `scripts/restore_latest.sh`, `ansible/roles/backup-automation/`
 - **Cloud proxy:** `docs/CLOUD-PROXY-SETUP.md` · **DNS and TLS:** `docs/DNS-CONFIGURATION.md`, `docs/TAILSCALE-TLS-SETUP.md`, `docs/TRAEFIK-HTTPS-SETUP.md`
 - **SSH and sudo setup:** `docs/SSH-SETUP.md`, `docs/ANSIBLE-SUDO-SETUP.md`
-- **Operations, troubleshooting, testing:** `docs/OPERATIONS.md`, `docs/TROUBLESHOOTING.md`, `docs/TESTING.md`
+- **Operations, troubleshooting, testing:** `docs/OPERATIONS.md`, `docs/TROUBLESHOOTING.md`, `docs/TESTING.md`. `make check` runs the CI guardrail (shellcheck, ansible-lint, validate in CI mode, `make test`); fix findings, and give every suppression a reason.
 - **Security model:** `SECURITY.md`
 - **Planned reliability work:** GitHub issue #1 (backup, restore and rebuild) and its sub-issues.
 

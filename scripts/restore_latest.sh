@@ -12,9 +12,12 @@ RESTORE_REFERENCE_PATH="${RESTORE_REFERENCE_PATH:-/opt/backups/restored-referenc
 RESTORE_MARKER_FILE="${RESTORE_MARKER_FILE:-/opt/backups/restored-from.txt}"
 
 # Load environment variables (local.env last to override common.env)
+# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
 export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
+# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
 export $(grep -v '^#' "${STACKS_PATH}/env/secrets.env" | xargs)
 if [ -f "${STACKS_PATH}/env/local.env" ]; then
+    # shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
     export $(grep -v '^#' "${STACKS_PATH}/env/local.env" | xargs)
 fi
 
@@ -75,7 +78,7 @@ echo "Source backup folder: ${LATEST_BACKUP}"
 if [[ "$TEST_MODE" == "true" ]]; then
     echo "--- Running NON-DESTRUCTIVE test restore ---"
     TEST_PATH="${RESTORE_TEST_PATH}"
-    mkdir -p ${TEST_PATH}
+    mkdir -p "${TEST_PATH}"
     echo "Restoring to temporary directory: ${TEST_PATH}"
 
     rclone copy "${BACKUP_PATH}" "${TEST_PATH}" \
@@ -93,7 +96,7 @@ fi
 # (restoring them once downgraded Traefik and dropped a database password).
 echo "WARNING: This will restore application data and database dumps and may overwrite existing files!"
 echo "Deployed stack and env files in ${STACKS_PATH} will NOT be touched."
-read -p "Are you sure you want to continue? (yes/no): " CONFIRM
+read -r -p "Are you sure you want to continue? (yes/no): " CONFIRM
 
 if [ "${CONFIRM}" != "yes" ]; then
     echo "Restore cancelled."

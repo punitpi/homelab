@@ -72,9 +72,12 @@ trap 'LAST_LINE=${LINENO}' ERR
 trap on_exit EXIT
 
 # Load environment variables (local.env last to override common.env)
+# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
 export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
+# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
 export $(grep -v '^#' "${STACKS_PATH}/env/secrets.env" | xargs)
 if [ -f "${STACKS_PATH}/env/local.env" ]; then
+    # shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
     export $(grep -v '^#' "${STACKS_PATH}/env/local.env" | xargs)
 fi
 
@@ -100,7 +103,7 @@ BACKUP_BASE_PATH="${B2_REMOTE}/${NODE_NAME}"
 BACKUP_PATH="${BACKUP_BASE_PATH}/${TIMESTAMP}"
 
 # Create exclude file
-cat > ${EXCLUDE_FILE} <<EOL
+cat > "${EXCLUDE_FILE}" <<EOL
 **/.cache/
 **/cache/
 **/tmp/

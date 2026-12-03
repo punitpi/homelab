@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034 # BACKUP_RC and RESTORE_RC are set here and read by the test files that source this library
 # Shared helpers for the shell test harness (sourced by tests/test_*.sh).
 #
 # The seam: run the real backup and restore scripts end to end against a
@@ -121,17 +122,28 @@ _script_env() { # node_root
     echo "RESTORE_MARKER_FILE=${root}/restored-from.txt"
     echo "DRILL_TMPDIR=${root}/scratch"
     # Per-test overrides, e.g. SCRIPT_ENV_EXTRA="DB_DUMP_SCRIPT=/path/to/failing.sh"
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # SCRIPT_ENV_EXTRA is a space separated list of KEY=VALUE words
     printf '%s\n' ${SCRIPT_ENV_EXTRA:-}
     echo "PATH=${SB}/bin:${PATH}"
 }
 
-# run_backup NODE_ROOT [args...]: sets BACKUP_RC.
+# _in_script_env NODE_ROOT cmd...: runs cmd with the sandbox environment from _script_env.
+_in_script_env() {
+    local root="$1" line
+    shift
+    local -a vars=()
+    while IFS= read -r line; do
+        [[ -z "${line}" ]] || vars+=("${line}")
+    done < <(_script_env "${root}")
+    env "${vars[@]}" "$@"
+}
+
+# run_backup NODE_ROOT [args...]: sets BACKUP_RC (read by the test files that source this library).
 run_backup() {
     local root="$1"
     shift
     BACKUP_RC=0
-    env $(_script_env "${root}") bash "${SCRIPTS_DIR}/backup_now.sh" "$@" > "${root}/backup.out" 2>&1 || BACKUP_RC=$?
+    _in_script_env "${root}" bash "${SCRIPTS_DIR}/backup_now.sh" "$@" > "${root}/backup.out" 2>&1 || BACKUP_RC=$?
 }
 
 # run_restore NODE_ROOT [args...]: answers the confirmation prompt with "yes". Sets RESTORE_RC.
@@ -139,7 +151,7 @@ run_restore() {
     local root="$1"
     shift
     RESTORE_RC=0
-    echo yes | env $(_script_env "${root}") bash "${SCRIPTS_DIR}/restore_latest.sh" "$@" > "${root}/restore.out" 2>&1 || RESTORE_RC=$?
+    echo yes | _in_script_env "${root}" bash "${SCRIPTS_DIR}/restore_latest.sh" "$@" > "${root}/restore.out" 2>&1 || RESTORE_RC=$?
 }
 
 # json_field FILE KEY: the value of a top-level key in a JSON file, as text (null for JSON null).
@@ -159,7 +171,13 @@ tree_hash() {
 
 # backup_folders NODE_NAME: dated folders (not with-media) on the remote, one per line.
 backup_folders() {
-    ls -1 "${REMOTE_DIR}/$1" 2> /dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$' || true
+    local d name
+    for d in "${REMOTE_DIR}/$1"/*/; do
+        [[ -d "${d}" ]] || continue
+        name="$(basename "${d}")"
+        [[ "${name}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] && echo "${name}"
+    done
+    return 0
 }
 
 # hours_ago_stamp N: a backup-folder timestamp (YYYY-MM-DD_HH-MM-SS, local time) N hours ago.

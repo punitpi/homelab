@@ -34,11 +34,11 @@ echo ""
 
 # Upload the fix script
 echo "📤 Uploading DNS fix script..."
-scp scripts/fix_dns.sh homelab@$IP:/tmp/fix_dns.sh
+scp scripts/fix_dns.sh homelab@"$IP":/tmp/fix_dns.sh
 
 # Run the fix script
 echo "🔄 Running DNS fix..."
-ssh homelab@$IP "sudo bash /tmp/fix_dns.sh"
+ssh homelab@"$IP" "sudo bash /tmp/fix_dns.sh"
 
 echo ""
 echo "✅ DNS fix complete on $HOST!"

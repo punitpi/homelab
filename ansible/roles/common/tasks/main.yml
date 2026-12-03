@@ -27,7 +27,7 @@
     path: '{{ STACKS_PATH }}/env/local.env'
     line: 'NODE_NAME={{ inventory_hostname }}'
     regexp: '^NODE_NAME='
-    create: yes
+    create: true
     owner: '{{ ansible_user }}'
     group: '{{ ansible_user }}'
     mode: '0644'
@@ -52,7 +52,7 @@
     owner: '{{ ansible_user }}'
     group: '{{ ansible_user }}'
     mode: '0600'
-  ignore_errors: true # Allow this to fail if secrets.env doesn't exist
+  ignore_errors: true # noqa: ignore-errors  (secrets.env is optional here: the vault can supply the secrets instead)
   when: vault_stack_secrets is not defined
 
 - name: Copy backup scripts

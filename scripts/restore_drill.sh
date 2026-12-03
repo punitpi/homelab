@@ -23,9 +23,13 @@ export RCLONE_CONFIG="${RCLONE_CONFIG:-/home/homelab/.config/rclone/rclone.conf}
 STACKS_PATH="${STACKS_PATH:-/opt/stacks}"
 DRILL_TMPDIR="${DRILL_TMPDIR:-/var/tmp}"
 
+# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
+
 export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
+# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
 export $(grep -v '^#' "${STACKS_PATH}/env/secrets.env" | xargs)
 if [ -f "${STACKS_PATH}/env/local.env" ]; then
+    # shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
     export $(grep -v '^#' "${STACKS_PATH}/env/local.env" | xargs)
 fi
 
@@ -38,6 +42,7 @@ else
 fi
 
 SCRATCH=""
+# shellcheck disable=SC2329 # runs through the EXIT trap below
 cleanup() {
     # Only ever remove the directory this run created.
     if [[ -n "${SCRATCH}" && "${SCRATCH}" == "${DRILL_TMPDIR}"/restore-drill.* && -d "${SCRATCH}" ]]; then
@@ -85,19 +90,22 @@ rclone copy "${BACKUP_PATH}" "${SCRATCH}" --log-level ERROR || die "restore into
 
 # --- Check expected content ---
 STATUS=0
+# shellcheck disable=SC2329 # invoked below; shellcheck cannot see the calls through "$@"
 check() { # name, command...
     local name="$1"
     shift
     if "$@"; then echo "PASS ${name}"; else echo "FAIL ${name}"; STATUS=1; fi
 }
 
+# shellcheck disable=SC2329 # called indirectly through check()
 has_valid_dump() {
     local f found=1
     for f in "${SCRATCH}"/db_dumps/postgres-dump-*.sql.gz; do
         [[ -s "${f}" ]] && gzip -t "${f}" 2> /dev/null && found=0
     done
-    return ${found}
+    return "${found}"
 }
+# shellcheck disable=SC2329 # called indirectly through check()
 dir_not_empty() { [[ -n "$(find "${SCRATCH}/appdata/$1" -type f -print -quit 2> /dev/null)" ]]; }
 
 check "database dump" has_valid_dump

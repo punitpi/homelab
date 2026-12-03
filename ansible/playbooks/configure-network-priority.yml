@@ -1,8 +1,8 @@
 ---
 - name: Configure Network Priority - Ethernet over WiFi
   hosts: rpi_nodes
-  become: yes
-  gather_facts: yes
+  become: true
+  gather_facts: true
   vars:
     ansible_sudo_pass: '{{ vault_rpi_sudo_pass }}'
     wifi_password: '{{ vault_wifi_password }}'
@@ -10,45 +10,51 @@
   vars_prompt:
     - name: wifi_ssid
       prompt: 'Enter your WiFi SSID'
-      private: no
+      private: false
 
   handlers:
-    - name: apply netplan
-      shell: netplan apply
-      become: yes
+    - name: Apply netplan
+      ansible.builtin.command: netplan apply
+      become: true
+      changed_when: true
 
   tasks:
     - name: Check current network interfaces
-      shell: ip addr show | grep -E "eth0|wlan0"
+      ansible.builtin.shell: set -o pipefail && ip addr show | grep -E "eth0|wlan0"
+      args:
+        executable: /bin/bash
       register: current_interfaces
+      changed_when: false
 
     - name: Display current network status
-      debug:
+      ansible.builtin.debug:
         msg: '{{ current_interfaces.stdout_lines }}'
 
     - name: Check current routing
-      shell: ip route show
+      ansible.builtin.command: ip route show
       register: current_routes
+      changed_when: false
 
     - name: Display current routing
-      debug:
+      ansible.builtin.debug:
         msg: 'Current routes: {{ current_routes.stdout_lines }}'
 
     - name: Find existing netplan files
-      find:
+      ansible.builtin.find:
         paths: /etc/netplan/
         patterns: '*.yaml'
       register: netplan_files
 
     - name: Backup existing netplan files
-      copy:
+      ansible.builtin.copy:
         src: '{{ item.path }}'
         dest: '{{ item.path }}.backup.{{ ansible_date_time.epoch }}'
-        remote_src: yes
+        remote_src: true
+        mode: preserve
       loop: '{{ netplan_files.files }}'
 
     - name: Create network priority configuration
-      copy:
+      ansible.builtin.copy:
         dest: /etc/netplan/01-network-priority.yaml
         content: |
           network:
@@ -68,27 +74,27 @@
                   "{{ wifi_ssid }}":
                     password: "{{ wifi_password }}"
         mode: '0600'
-      notify: apply netplan
+      notify: Apply netplan
 
     - name: Remove conflicting netplan files
-      file:
+      ansible.builtin.file:
         path: '{{ item.path }}'
         state: absent
       loop: '{{ netplan_files.files }}'
       when:
         - item.path != "/etc/netplan/01-network-priority.yaml"
         - "'cloud-init' not in item.path"
-      notify: apply netplan
+      notify: Apply netplan
 
     - name: Force handler execution
-      meta: flush_handlers
+      ansible.builtin.meta: flush_handlers
 
     - name: Wait for network reconfiguration
-      pause:
+      ansible.builtin.pause:
         seconds: 15
 
     - name: Verify final network configuration
-      shell: |
+      ansible.builtin.shell: |
         echo "=== Network Interfaces ==="
         ip addr show eth0 wlan0 2>/dev/null || true
         echo "=== Routing Table ==="
@@ -96,19 +102,20 @@
         echo "=== Default Route ==="
         ip route get 8.8.8.8
       register: final_network_status
+      changed_when: false
 
     - name: Display final network status
-      debug:
+      ansible.builtin.debug:
         msg: '{{ final_network_status.stdout_lines }}'
 
     - name: Test internet connectivity
-      uri:
+      ansible.builtin.uri:
         url: 'http://www.google.com'
         method: HEAD
         timeout: 10
       register: connectivity_test
-      ignore_errors: yes
+      failed_when: false
 
     - name: Display connectivity test result
-      debug:
-        msg: "Internet connectivity: {{ 'SUCCESS' if connectivity_test.status == 200 else 'FAILED' }}"
+      ansible.builtin.debug:
+        msg: "Internet connectivity: {{ 'SUCCESS' if (connectivity_test.status | default(0)) == 200 else 'FAILED' }}"

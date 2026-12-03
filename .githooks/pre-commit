@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Runs the same checks as CI before every commit. Enable with: make install-hooks
+# Bypass in an emergency with: git commit --no-verify
+exec "$(git rev-parse --show-toplevel)/scripts/ci_checks.sh"

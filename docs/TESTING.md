@@ -716,7 +716,11 @@ ssh homelab@rpi-home "curl -s https://speed.cloudflare.com/__down?bytes=25000000
 
 ## Automated Testing
 
-### Shell test harness (`make test`)
+### Guardrail (`make check`) and shell test harness (`make test`)
+
+`make check` runs `scripts/ci_checks.sh`, the same checks as the GitHub Actions workflow and the optional pre-commit hook (`make install-hooks`): shellcheck, ansible-lint plus a syntax check, `validate_setup.sh` in CI mode, and `make test`. See CONTRIBUTING.md.
+
+#### Shell test harness
 
 `make test` runs `tests/run.sh`, which runs the real `backup_now.sh` and `restore_latest.sh` against a throwaway local-directory rclone remote with a fake node (stacks, appdata, database dump, env files). It needs only bash and rclone: no network, Backblaze account or Docker. Production paths and the remote still come from the environment; the tests override them (`STACKS_PATH`, `RCLONE_CONFIG`, `EXCLUDE_FILE`, `LOG_FILE`, `DB_DUMP_SCRIPT`, `RESTORE_TEST_PATH`).
 

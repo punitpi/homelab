@@ -13,7 +13,7 @@ run_drill() {
     shift
     mkdir -p "${root}/scratch"
     DRILL_RC=0
-    env $(_script_env "${root}") bash "${SCRIPTS_DIR}/restore_drill.sh" "$@" > "${root}/drill.out" 2>&1 || DRILL_RC=$?
+    _in_script_env "${root}" bash "${SCRIPTS_DIR}/restore_drill.sh" "$@" > "${root}/drill.out" 2>&1 || DRILL_RC=$?
 }
 
 drill_out() { cat "$1/drill.out"; }

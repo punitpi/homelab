@@ -105,9 +105,9 @@ apt full-upgrade -y
 
 # Detect distribution
 if [ -f /etc/os-release ]; then
+    # shellcheck source=/dev/null # target OS file, only exists on the node being bootstrapped
     . /etc/os-release
     DISTRO=$ID
-    VERSION_ID=$VERSION_ID
 else
     echo "Cannot detect distribution. /etc/os-release not found."
     exit 1
@@ -137,6 +137,7 @@ case "$DISTRO" in
 esac
 
 echo "Installing packages: $PACKAGES"
+# shellcheck disable=SC2086 # PACKAGES is a space separated list, split on purpose
 if ! apt-get install -y $PACKAGES; then
     echo "Error: Failed to install some packages. Continuing with available packages..."
     # Try to install packages individually to identify which ones fail
@@ -212,8 +213,8 @@ case "$DISTRO" in
         ;;
 esac
 
-curl -fsSL https://pkgs.tailscale.com/stable/$TAILSCALE_REPO/$VERSION_CODENAME.noarmor.gpg | tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
-curl -fsSL https://pkgs.tailscale.com/stable/$TAILSCALE_REPO/$VERSION_CODENAME.tailscale-keyring.list | tee /etc/apt/sources.list.d/tailscale.list
+curl -fsSL "https://pkgs.tailscale.com/stable/${TAILSCALE_REPO}/${VERSION_CODENAME}.noarmor.gpg" | tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
+curl -fsSL "https://pkgs.tailscale.com/stable/${TAILSCALE_REPO}/${VERSION_CODENAME}.tailscale-keyring.list" | tee /etc/apt/sources.list.d/tailscale.list
 apt-get update
 apt-get install -y tailscale
 echo "Tailscale installed."
@@ -231,7 +232,7 @@ if systemctl is-active --quiet systemd-resolved; then
 
     # Backup current resolv.conf
     if [ -f /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ]; then
-        cp /etc/resolv.conf /etc/resolv.conf.backup.$(date +%Y%m%d-%H%M%S)
+        cp /etc/resolv.conf "/etc/resolv.conf.backup.$(date +%Y%m%d-%H%M%S)"
         echo "Backed up current resolv.conf"
     fi
 
@@ -263,7 +264,7 @@ if [ -f "/home/homelab/.ssh/authorized_keys" ]; then
     
     echo "Hardening SSH configuration..."
     # Create backup of sshd_config
-    cp /etc/ssh/sshd_config /etc/ssh/sshd_config.backup.$(date +%Y%m%d-%H%M%S)
+    cp /etc/ssh/sshd_config "/etc/ssh/sshd_config.backup.$(date +%Y%m%d-%H%M%S)"
 
     # Prepare SSH hardening changes
     sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin no/' /etc/ssh/sshd_config

@@ -80,6 +80,12 @@ git checkout -b fix/your-bug-fix
 
 ### 3. Test Your Changes
 
+#### Automated checks
+
+`make check` runs the same checks as CI (`.github/workflows/checks.yml`): shellcheck on every shell script, `ansible-lint` and a playbook syntax check, `scripts/validate_setup.sh` in CI mode (each stack must render and every compose variable must be declared in `env/common.env` or `env/secrets.example.env`), and the shell tests. Install the tools with `pip install -r ci/requirements.txt` and `ansible-galaxy collection install -r ansible/requirements.yml`; a tool you lack is reported as SKIP locally and fails in CI. `make install-hooks` runs the checks before every commit.
+
+Fix findings rather than silencing them. Where a suppression is genuinely right (`# shellcheck disable=...`, `# noqa: ...`, `.ansible-lint`), it must say why. A new secret must be added to `env/secrets.example.env`, or the check fails.
+
 #### Local Validation
 
 ```bash
