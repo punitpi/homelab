@@ -116,6 +116,10 @@ _script_env() { # node_root
     echo "LOG_FILE=${root}/backup.log"
     echo "DB_DUMP_SCRIPT=${SB}/bin/db_dump_stub.sh"
     echo "RESTORE_TEST_PATH=${root}/restore-test"
+    echo "STATUS_FILE=${root}/last-backup.json"
+    # Per-test overrides, e.g. SCRIPT_ENV_EXTRA="DB_DUMP_SCRIPT=/path/to/failing.sh"
+    # shellcheck disable=SC2086
+    printf '%s\n' ${SCRIPT_ENV_EXTRA:-}
     echo "PATH=${SB}/bin:${PATH}"
 }
 
@@ -133,6 +137,16 @@ run_restore() {
     shift
     RESTORE_RC=0
     echo yes | env $(_script_env "${root}") bash "${SCRIPTS_DIR}/restore_latest.sh" "$@" > "${root}/restore.out" 2>&1 || RESTORE_RC=$?
+}
+
+# json_field FILE KEY: the value of a top-level key in a JSON file, as text (null for JSON null).
+json_field() {
+    python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1]))[sys.argv[2]]; print("null" if v is None else v)' "$1" "$2"
+}
+
+# remote_backup_dir NODE_NAME: path of the single dated backup folder on the remote.
+remote_backup_dir() {
+    echo "${REMOTE_DIR}/$1/$(backup_folders "$1" | tail -n 1)"
 }
 
 # backup_folders NODE_NAME: dated folders (not with-media) on the remote, one per line.

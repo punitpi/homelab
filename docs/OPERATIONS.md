@@ -181,6 +181,21 @@ make backup-now HOST=rpi-home
 make backup-all
 ```
 
+### Backup Status Record
+
+Every run of `backup_now.sh` leaves a JSON record, whether it succeeded or failed, at `/opt/backups/last-backup.json` on the node. On success the same record is also stored inside the backup folder on the remote as `backup-status.json`; a backup folder without it was never completed. "Successful backup" for retention and the freshness alert means a record with `result: success`.
+
+| Field | Meaning |
+| --- | --- |
+| `node` | Inventory node name (the key the backups are stored under) |
+| `result` | `success` or `failure` |
+| `started`, `finished` | UTC, ISO-8601 (`2026-12-03T03:00:12Z`) |
+| `backup` | Backup folder name this record describes (empty when the run failed before one existed) |
+| `size_bytes`, `object_count` | Size and file count of the backup set as stored on the remote (not counting the record itself); 0 on failure |
+| `error` | Why it failed, otherwise `null` |
+
+The script exits non-zero on any failure, so cron and `systemd-run` see it. A step that fails after the backup was uploaded (retention, Linode mirror) also exits non-zero, but the backup stays recorded as a success because the set itself is complete.
+
 ### rclone Configuration Escrow
 
 Every backup is encrypted with an rclone crypt remote, so the backups are unreadable without the node's `rclone.conf` (B2 key plus the crypt `password` and `password2`). The file is not in the repository and Ansible does not manage it. It must exist in two places other than the node it protects:
