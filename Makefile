@@ -249,7 +249,7 @@ backup-status:
 		exit 1; \
 	fi
 	@echo "Checking backup status on $(HOST)..."
-	@ansible $(HOST) -i inventory/hosts.ini -m shell -a "systemctl status homelab-backup-manual 2>/dev/null || pgrep -fa backup_now.sh || echo 'No backup currently running'" --ask-vault-pass
+	@ansible $(HOST) -i inventory/hosts.ini -m shell -a "systemctl status homelab-backup-manual 2>/dev/null || pgrep -fa '[b]ackup_now.sh' || echo 'No backup currently running'" --ask-vault-pass
 
 backup-log:
 	@if [ -z "$(HOST)" ]; then \
