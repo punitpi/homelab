@@ -180,7 +180,7 @@ ssh homelab@merry "grep 'Failed password' /var/log/auth.log | tail -n 20"
 | It is the newest of its month, for the months after that | 6 months | `RETENTION_MONTHLY_MONTHS` |
 | It holds a `.protected` marker | always | |
 
-What counts as a successful set: one with a `backup-status.json` (see Backup Status Record). A set with no record that is older than the oldest set that has one predates records ("legacy") and counts as successful. A set with no record that is newer than that never completed: it does not count, and is pruned once older than `RETENTION_INCOMPLETE_GRACE_HOURS` (48; a younger one may be a run in progress). With-media sets do not take part.
+What counts as a successful set: one with a `backup-status.json` (see Backup Status Record). A set with no record that is older than the oldest set that has one predates records ("legacy") and counts as successful. This is a deliberate trade-off: a half-written set from before records existed cannot be told from a good one, so it is treated as good until it ages out of the policy. Restore, the drill and the preflight use the newest set that has a record, never a newer partial one. A set with no record that is newer than that never completed: it does not count, and is pruned once older than `RETENTION_INCOMPLETE_GRACE_HOURS` (48; a younger one may be a run in progress). With-media sets do not take part.
 
 **Sanity check.** If the new set is smaller than `RETENTION_MIN_SIZE_PERCENT` (50) of the previous successful set, nothing is pruned and the status record's `retention` field says `skipped: ...` with the sizes. This is what stops a nearly empty backup after a rebuild from evicting the real ones.
 

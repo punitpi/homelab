@@ -64,4 +64,21 @@ test_an_unknown_flag_is_rejected() {
     assert_eq "$(find "${REMOTE_DIR}" -mindepth 1 | wc -l | tr -d ' ')" 0 "nothing was written to the remote"
 }
 
+test_a_newer_partial_set_without_a_record_is_not_the_latest_backup() {
+    local src dst complete partial
+    src="$(make_node rpi-a)"
+    fill_node "${src}"
+    dst="$(make_node rpi-b)"
+    run_backup "${src}"
+    complete="$(backup_folders rpi-a)"
+    sleep 1
+    partial="$(date +%Y-%m-%d_%H-%M-%S)"
+    add_remote_backup rpi-a "${partial}" 100 legacy # a run that died mid-upload: no backup-status.json
+
+    run_restore "${dst}" rpi-a
+    assert_eq "${RESTORE_RC}" 0 "restore succeeds"
+    grep -q "${complete}" "${dst}/restore.out" || fail "restore uses the last complete set"
+    ! grep -q "${partial}" "${dst}/restore.out" || fail "restore must not use the partial set"
+}
+
 run_tests

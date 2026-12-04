@@ -72,7 +72,7 @@ def successful_newest_first(sets, kinds):
     return sorted(ok, key=parse, reverse=True)
 
 
-def plan(sets, now, new, new_size=None, previous_size=None):
+def plan(sets, now, new_size=None, previous_size=None):
     kinds = classify(sets)
     ok = successful_newest_first(sets, kinds)
     out = []
@@ -160,7 +160,7 @@ def main():
         older = [f for f in successful_newest_first(sets, kinds) if f != args.new]
         print(older[0] if older else "-")
         return
-    for action, folder, why in plan(sets, now, args.new, args.new_size, args.previous_size):
+    for action, folder, why in plan(sets, now, args.new_size, args.previous_size):
         print("%s\t%s\t%s" % (action, folder, why) if action != "REFUSE" else "REFUSE\t%s" % folder)
 
 

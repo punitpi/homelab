@@ -83,4 +83,11 @@ test_is_read_only() {
     assert_eq "${after}" "${before}" "remote contents are unchanged"
 }
 
+test_a_newer_partial_set_does_not_hide_a_stale_complete_backup() {
+    add_remote_backup rpi-a "$(hours_ago_stamp 40)" 100 verified
+    add_remote_backup rpi-a "$(hours_ago_stamp 1)" 100 legacy # died mid-upload: no record
+    run_preflight
+    mentions "WARNING.*rpi-a" || fail "the newest COMPLETE backup is 40h old, so warn"
+}
+
 run_tests

@@ -95,9 +95,20 @@ backup_list_dated() {
     awk '{print $NF}' <<< "${out}" | grep -E "${BACKUP_DATED_RE}" | sort || true
 }
 
-# backup_latest NODE_BASE: the newest dated set, or nothing. With-media sets never count.
+# backup_latest NODE_BASE: the newest dated set that is complete, or nothing. With-media sets
+# never count. Complete means it holds backup-status.json (a run that died mid-upload leaves a
+# newer set without one, and that must not be restored from or reported as fresh). While no set
+# has a record yet (backups made before records existed) the newest dated set is used.
 backup_latest() {
-    backup_list_dated "$1" | tail -n 1
+    local sets files set newest_recorded=""
+    sets="$(backup_list_dated "$1")" || return 1
+    [[ -n "${sets}" ]] || return 0
+    files="$(rclone lsf -R --files-only --include '/*/backup-status.json' "$1" 2> /dev/null || true)"
+    while read -r set; do
+        [[ -n "${set}" ]] || continue
+        if grep -qxF "${set}/backup-status.json" <<< "${files}"; then newest_recorded="${set}"; fi # ascending, so the last one wins
+    done <<< "${sets}"
+    if [[ -n "${newest_recorded}" ]]; then echo "${newest_recorded}"; else tail -n 1 <<< "${sets}"; fi
 }
 
 # backup_stamp_to_epoch YYYY-MM-DD_HH-MM-SS (node local time) -> epoch seconds, GNU or BSD date.

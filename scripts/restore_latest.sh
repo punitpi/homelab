@@ -26,7 +26,7 @@ B2_REMOTE="$(backup_remote_root)"
 # Parse arguments - handle --test flag first
 TEST_MODE=false
 # Default to restoring from current node's own backups
-RESTORE_SOURCE_HOST="${CURRENT_NODE}"
+RESTORE_SOURCE_NODE="${CURRENT_NODE}"
 
 # Check if --test flag is present in any argument
 for arg in "$@"; do
@@ -34,7 +34,7 @@ for arg in "$@"; do
         TEST_MODE=true
     elif [[ ! "$arg" == --* ]]; then
         # Not a flag, must be source node name
-        RESTORE_SOURCE_HOST="$arg"
+        RESTORE_SOURCE_NODE="$arg"
     fi
 done
 
@@ -44,18 +44,18 @@ echo "=========================================="
 
 # --- Find the backup first, before anything is stopped or written ---
 # Only dated backup sets count (with-media sets are kept apart).
-LATEST_BACKUP="$(backup_latest "$(backup_node_base "${RESTORE_SOURCE_HOST}")" || true)"
+LATEST_BACKUP="$(backup_latest "$(backup_node_base "${RESTORE_SOURCE_NODE}")" || true)"
 
 if [ -z "${LATEST_BACKUP}" ]; then
-    echo "ERROR: No backups found for node '${RESTORE_SOURCE_HOST}' under ${B2_REMOTE}."
+    echo "ERROR: No backups found for node '${RESTORE_SOURCE_NODE}' under ${B2_REMOTE}."
     echo "Backups are keyed by the inventory node name (e.g. rpi-home), not the OS hostname."
     echo "Nothing was stopped or changed."
     exit 1
 fi
 
-BACKUP_PATH="$(backup_node_base "${RESTORE_SOURCE_HOST}")/${LATEST_BACKUP}"
+BACKUP_PATH="$(backup_node_base "${RESTORE_SOURCE_NODE}")/${LATEST_BACKUP}"
 echo "Restoring onto node:  ${CURRENT_NODE}"
-echo "Source node:          ${RESTORE_SOURCE_HOST}"
+echo "Source node:          ${RESTORE_SOURCE_NODE}"
 echo "Source backup folder: ${LATEST_BACKUP}"
 
 # --- Test Mode ---
@@ -130,7 +130,7 @@ echo "Restore complete."
 # next backup on this node is tagged as a baseline.
 echo "restored onto ${CURRENT_NODE} at $(date)" | rclone rcat "${BACKUP_PATH}/.protected" \
     || echo "WARNING: could not mark ${LATEST_BACKUP} as protected; do it by hand (docs/OPERATIONS.md)."
-echo "${RESTORE_SOURCE_HOST}/${LATEST_BACKUP}" > "${RESTORE_MARKER_FILE}"
+echo "${RESTORE_SOURCE_NODE}/${LATEST_BACKUP}" > "${RESTORE_MARKER_FILE}"
 
 # --- Final Instructions ---
 echo "=========================================="

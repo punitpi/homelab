@@ -82,7 +82,7 @@ STALE=0
 printf '\n%-16s %-22s %s\n' NODE NEWEST-BACKUP AGE
 while read -r node; do
     [[ -n "${node}" ]] || continue
-    newest="$(list_dirs "${BACKUP_ROOT}/${node}" | grep -E "${BACKUP_DATED_RE}" | sort | tail -n 1 || true)"
+    newest="$(backup_latest "${BACKUP_ROOT}/${node}" || true)"
     if [[ -z "${newest}" ]]; then
         printf '%-16s %-22s %s\n' "${node}" "-" "none"
         echo "WARNING: ${node} has no backups on the remote."

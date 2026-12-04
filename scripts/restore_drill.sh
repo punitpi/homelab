@@ -80,12 +80,12 @@ check() { # name, command...
 }
 
 # shellcheck disable=SC2329 # called indirectly through check()
-has_valid_dump() {
-    local f found=1
+has_valid_dump() { # the NEWEST dump (names sort by date) must be non-empty and valid gzip
+    local f newest=""
     for f in "${SCRATCH}/${BACKUP_DIR_DBDUMPS}"/postgres-dump-*.sql.gz; do
-        [[ -s "${f}" ]] && gzip -t "${f}" 2> /dev/null && found=0
+        [[ -e "${f}" ]] && newest="${f}"
     done
-    return "${found}"
+    [[ -n "${newest}" && -s "${newest}" ]] && gzip -t "${newest}" 2> /dev/null
 }
 # shellcheck disable=SC2329 # called indirectly through check()
 dir_not_empty() { [[ -n "$(find "${SCRATCH}/${BACKUP_DIR_APPDATA}/$1" -type f -print -quit 2> /dev/null)" ]]; }

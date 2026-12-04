@@ -115,4 +115,23 @@ test_reports_the_age_of_an_old_backup() {
     grep -q "age_hours=30 " "${dst}/drill.out" || fail "age is reported: $(grep '^BACKUP' "${dst}/drill.out")"
 }
 
+test_fails_when_the_newest_database_dump_is_corrupt_even_if_an_older_one_is_fine() {
+    local src dst
+    src="$(make_node rpi-a)"
+    fill_node "${src}"
+    dst="$(make_node rpi-b)"
+    cat > "${SB}/bin/two_dumps.sh" <<'EOF'
+#!/bin/bash
+mkdir -p "${DB_DUMP_PATH}"
+echo "-- old" | gzip -n > "${DB_DUMP_PATH}/postgres-dump-20260101-000000.sql.gz"
+echo "this is not gzip" > "${DB_DUMP_PATH}/postgres-dump-20260102-000000.sql.gz"
+EOF
+    chmod +x "${SB}/bin/two_dumps.sh"
+    SCRIPT_ENV_EXTRA="DB_DUMP_SCRIPT=${SB}/bin/two_dumps.sh" run_backup "${src}"
+
+    run_drill "${dst}" rpi-a
+    [[ ${DRILL_RC} -ne 0 ]] || fail "a corrupt newest dump must fail the drill"
+    grep -q "^FAIL database dump" "${dst}/drill.out" || fail "the dump check is the one that fails"
+}
+
 run_tests
