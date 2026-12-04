@@ -21,6 +21,13 @@ export RCLONE_CONFIG="${RCLONE_CONFIG:-/home/homelab/.config/rclone/rclone.conf}
 MAX_AGE_HOURS=26
 ONLY_NODE=""
 
+# On a node, load its environment: backup stamps are written in its TZ (Asia/Kolkata), and ages must
+# be read in that same zone. Elsewhere (the management machine) there is no env dir and this is skipped.
+STACKS_PATH="${STACKS_PATH:-/opt/stacks}"
+if [[ -f "${STACKS_PATH}/env/common.env" ]]; then
+    load_env "${STACKS_PATH}/env" 2> /dev/null || true
+fi
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --max-age-hours)
@@ -67,6 +74,8 @@ if [[ -z "${NODES}" ]]; then
     echo "ERROR: ${BACKUP_ROOT} lists no node folders. Wrong remote, wrong crypt password, or no backups yet." >&2
     exit 1
 fi
+# Folders starting with an underscore (for example _archive-2025) are manual archives, not nodes.
+NODES="$(grep -v '^_' <<< "${NODES}" || true)"
 echo "Remote readable and decrypts. Node folders: $(tr '\n' ' ' <<< "${NODES}")"
 
 if [[ -n "${ONLY_NODE}" ]]; then

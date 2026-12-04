@@ -90,4 +90,32 @@ test_a_newer_partial_set_does_not_hide_a_stale_complete_backup() {
     mentions "WARNING.*rpi-a" || fail "the newest COMPLETE backup is 40h old, so warn"
 }
 
+# stamp_in_zone ZONE HOURS: a backup-folder timestamp written on a clock set to ZONE, HOURS ago.
+stamp_in_zone() {
+    TZ="$1" date -v-"$2"H +%Y-%m-%d_%H-%M-%S 2> /dev/null || TZ="$1" date -d "$2 hours ago" +%Y-%m-%d_%H-%M-%S
+}
+
+test_ages_are_read_in_the_timezone_the_backups_were_stamped_in() {
+    # Backups are stamped in TZ from common.env (Asia/Kolkata); this process runs in UTC, 5.5 hours
+    # behind. Read in the wrong zone, a 30 hour old backup looks about 24 hours old and is not flagged.
+    local node
+    node="$(make_node rpi-a)"
+    echo "TZ=Asia/Kolkata" >> "${node}/stacks/env/common.env" # as on the real nodes
+    add_remote_backup rpi-a "$(stamp_in_zone Asia/Kolkata 30)" 100 verified
+    add_remote_backup rpi-b "$(stamp_in_zone Asia/Kolkata 20)" 100 verified
+    PREFLIGHT_RC=0
+    env TZ=UTC STACKS_PATH="${node}/stacks" RCLONE_CONFIG="${SB}/rclone.conf" \
+        bash "${SCRIPTS_DIR}/backup_preflight.sh" > "${SB}/preflight.out" 2>&1 || PREFLIGHT_RC=$?
+    mentions "WARNING.*rpi-a" || fail "30 hours old in the node's own timezone is stale"
+    ! mentions "WARNING.*rpi-b" || fail "20 hours old in the node's own timezone is fresh"
+}
+
+test_archive_folders_are_not_reported_as_nodes() {
+    add_remote_backup rpi-a "$(hours_ago_stamp 2)" 100 verified
+    mkdir -p "${REMOTE_DIR}/_archive-2025/rpi-home/2025-11-03_10-30-25"
+    run_preflight
+    ! mentions "_archive-2025" || fail "an underscore-prefixed folder is an archive, not a node"
+    mentions "^rpi-a " || fail "real nodes are still listed"
+}
+
 run_tests
