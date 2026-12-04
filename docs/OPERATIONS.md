@@ -353,7 +353,11 @@ make check-fan                                    # read-only: overlay configure
 
 `make check-fan` flags `PENDING REBOOT` (configured but not loaded), `NO FAN ACTIVITY` (at or above the first threshold while the fan reports no cooling: dead fan or wiring) and reports an unreachable node without failing the run. The throttling flag needs `vcgencmd` as root, so it shows as unavailable when run as `homelab`.
 
-### Wiring a 3-pin fan
+### Wiring a fan that has its own control wire (merry)
+
+Many small 5 V Pi fans have three wires: red (5 V), black (ground) and blue (control input, with a driver already built in). These need no MOSFET: red to pin 4 (5 V), black to pin 6 (ground), blue to the GPIO the profile names. Merry's fan is wired red to pin 4, black to pin 6, blue to **pin 12 = GPIO 18** (hardware PWM, so `pwm-fan` is used), and its profile is in `inventory/host_vars/rpi-home.yml`. Whether the blue input accepts true PWM speed control or only on/off is not verified for this fan: if it only switches, set `mode: onoff` with one step, or expect the fan to behave as on/off at any speed above its threshold. Merry's `dtparam=audio=on` shares the PWM block with GPIO 18; nothing uses analogue audio on a headless node, so this is expected to be harmless but is unverified.
+
+### Wiring a 3-pin fan with no control wire
 
 A 3-pin fan (supply, ground, tach) has no PWM input, so its speed is changed by switching its supply through a transistor or MOSFET driven from the GPIO pin:
 
