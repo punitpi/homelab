@@ -73,9 +73,9 @@ Do not start until you have all of these.
    ```bash
    scp scripts/bootstrap.sh <os-user>@<lan-ip>:/tmp/
    ssh <os-user>@<lan-ip>
-   sudo bash /tmp/bootstrap.sh Asia/Kolkata <os-user>
+   sudo bash /tmp/bootstrap.sh <timezone> <os-user>      # Europe/Vienna for merry, Asia/Kolkata for ub-friend-blue
    ```
-   The last argument is the user whose `authorized_keys` are copied to `homelab`. When it asks for the `homelab` password, **use the vault's `ansible_sudo_pass` value**, otherwise Ansible's sudo fails later. Bootstrap turns off root login and password SSH only if the key copy worked.
+   The first argument is the timezone of where the node physically is (also set it as `node_timezone` in `inventory/host_vars/<node name>.yml`); the last is the user whose `authorized_keys` are copied to `homelab`. When it asks for the `homelab` password, **use the vault's `ansible_sudo_pass` value**, otherwise Ansible's sudo fails later. Bootstrap turns off root login and password SSH only if the key copy worked.
 
 3. **Join Tailscale (on the node)**, then give it a name and keep it off Tailscale DNS.
    ```bash

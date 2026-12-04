@@ -1,4 +1,7 @@
 ---
+# Timezone for the apps and backup stamps (written to local.env). merry is in Austria.
+node_timezone: Europe/Vienna
+
 # Fan on merry (rpi-home). Wiring: red to pin 4 (5 V), black to pin 6 (GND), blue (control) to
 # pin 12 = GPIO 18, a hardware-PWM pin. rpi-friend deliberately has no fan_profile.
 # Apply with: make deploy-fan-control target=rpi-home   (CHECK=1 to preview). Needs a reboot to take effect.
