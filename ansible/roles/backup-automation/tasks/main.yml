@@ -48,24 +48,28 @@
     weekday: "{{ item.weekday | default('*') }}"
     job: '{{ item.job }}'
     user: homelab
-    state: present
+    state: "{{ item.state | default('present') }}"
   loop:
+    # No output redirect on these jobs, on purpose: the shell that opens a redirect is the
+    # unprivileged homelab user's, not sudo's, so a root-owned log (logrotate recreates it as
+    # root) made every run fail silently before the script started (Nov 2025 incident).
+    # backup_now.sh writes /var/log/backup.log itself, as root.
     - name: 'Daily homelab backup'
       minute: '0'
       hour: '3'
-      job: 'sudo /opt/backups/backup_now.sh >> /var/log/backup.log 2>&1'
+      job: 'sudo /opt/backups/backup_now.sh'
     - name: 'Weekly backup mirror to Linode (optional)'
       minute: '0'
       hour: '5'
       weekday: '0'
-      job: 'sudo /opt/backups/backup_now.sh --copy-to-linode >> /var/log/backup_mirror.log 2>&1'
+      job: 'sudo /opt/backups/backup_now.sh --copy-to-linode'
       state: "{{ 'present' if BACKUP_MIRROR_ENABLED | default(false) | bool else 'absent' }}"
     - name: 'Monthly full backup with media (pre-move only)'
       minute: '0'
       hour: '6'
       day: '1-7'
       weekday: '0'
-      job: 'sudo /opt/backups/backup_now.sh --with-media >> /var/log/backup_full.log 2>&1'
+      job: 'sudo /opt/backups/backup_now.sh --with-media'
       state: "{{ 'present' if BACKUP_WITH_MEDIA_ENABLED | default(false) | bool else 'absent' }}"
   when: BACKUP_AUTOMATION_ENABLED | default(false) | bool
 

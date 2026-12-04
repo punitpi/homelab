@@ -46,6 +46,7 @@ Homelab infrastructure-as-code: Ansible + Docker Compose on Raspberry Pis, Tails
 - **Health checks:** `make check-health` shows base containers only; `make check-urls HOST=rpi-home` checks the apps, retrying while they start.
 - **First `deploy-apps` takes 30-45 minutes** (image pulls, Ansible async timeout 3600 s). Containers in `Created` state never started: run `cd /opt/stacks/apps && docker compose up -d` on the node.
 - **Node lookup lives in one place:** `scripts/resolve_node.sh` turns an inventory node name (exact match) or the `.active-node` default into the SSH address, and `--group` lists a group's addresses. Makefile recipes call it through `$(RESOLVE)`; never parse `inventory/hosts.ini` in a recipe.
+- **Never redirect output in a backup cron job.** The jobs run as `homelab` via `sudo`, and the redirect is opened by `homelab`'s shell, so a root-owned log (logrotate recreates it as root) makes every run fail silently before the script starts: this stopped backups on both nodes for a year. `backup_now.sh` logs itself to `/var/log/backup.log` as root. `tests/test_backup_cron.sh` guards it. Until `make deploy-backup-automation` is run, a node still has the old cron lines.
 - **Multi-command over ssh:** put `&&` on the same line.
 - **Authentik was removed in April 2026.** Do not re-add `authentik@file` labels or OIDC variables unless SSO is being set up on purpose. The `authentik-*` Makefile targets are stale.
 
