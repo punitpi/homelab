@@ -45,6 +45,7 @@ Homelab infrastructure-as-code: Ansible + Docker Compose on Raspberry Pis, Tails
 - **Most app images are unpinned** (`:latest`, `:main`); `make update-images` can jump major versions.
 - **Health checks:** `make check-health` shows base containers only; `make check-urls HOST=rpi-home` checks the apps, retrying while they start.
 - **First `deploy-apps` takes 30-45 minutes** (image pulls, Ansible async timeout 3600 s). Containers in `Created` state never started: run `cd /opt/stacks/apps && docker compose up -d` on the node.
+- **Node lookup lives in one place:** `scripts/resolve_node.sh` turns an inventory node name (exact match) or the `.active-node` default into the SSH address, and `--group` lists a group's addresses. Makefile recipes call it through `$(RESOLVE)`; never parse `inventory/hosts.ini` in a recipe.
 - **Multi-command over ssh:** put `&&` on the same line.
 - **Authentik was removed in April 2026.** Do not re-add `authentik@file` labels or OIDC variables unless SSO is being set up on purpose. The `authentik-*` Makefile targets are stale.
 
