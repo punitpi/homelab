@@ -50,6 +50,9 @@ new_sandbox() {
     trap 'rm -rf "${SB}"' EXIT
     mkdir -p "${SB}/remote/${REMOTE_ROOT_DIR}" "${SB}/bin"
     printf '[%s]\ntype = alias\nremote = %s/remote\n' "${REMOTE_NAME}" "${SB}" > "${SB}/rclone.conf"
+    # Stand-in for the Linode object storage mirror: remote "s3" is a plain directory.
+    mkdir -p "${SB}/mirror"
+    printf '[s3]\ntype = alias\nremote = %s/mirror\n' "${SB}" >> "${SB}/rclone.conf"
     printf '#!/bin/sh\nexit 0\n' > "${SB}/bin/docker"
     cat > "${SB}/bin/db_dump_stub.sh" <<'EOF'
 #!/bin/bash

@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-# Load environment variables
-# shellcheck source=/dev/null # runtime files on the node, not in the repo
-source /opt/stacks/env/common.env
-# shellcheck source=/dev/null
-source /opt/stacks/env/secrets.env
+# Load environment variables: common, then secrets, then local (same loader as backup and restore)
+STACKS_PATH="${STACKS_PATH:-/opt/stacks}"
+# shellcheck source=scripts/backup_lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/backup_lib.sh"
+load_env "${STACKS_PATH}/env" || exit 1
 
 # Ensure dump directory exists
 mkdir -p "${DB_DUMP_PATH}"

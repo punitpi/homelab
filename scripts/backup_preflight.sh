@@ -14,8 +14,10 @@
 # on any machine that has the same rclone.conf.
 set -uo pipefail
 
+# shellcheck source=scripts/backup_lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/backup_lib.sh"
+
 export RCLONE_CONFIG="${RCLONE_CONFIG:-/home/homelab/.config/rclone/rclone.conf}"
-RCLONE_REMOTE="${RCLONE_REMOTE_NAME:-b2-crypt}"
 MAX_AGE_HOURS=26
 ONLY_NODE=""
 
@@ -40,19 +42,7 @@ done
     exit 2
 }
 
-# Same remote layout as backup_now.sh.
-if [[ "${RCLONE_REMOTE}" == *"-crypt"* ]]; then
-    BACKUP_ROOT="${RCLONE_REMOTE}:rpi-homelab-backup"
-else
-    BACKUP_ROOT="${RCLONE_REMOTE}:${B2_BUCKET:?B2_BUCKET must be set for a non-crypt remote}"
-fi
-
-# stamp_to_epoch YYYY-MM-DD_HH-MM-SS (node local time) -> epoch seconds, GNU or BSD date.
-stamp_to_epoch() {
-    local s="$1"
-    date -d "${s:0:10} ${s:11:2}:${s:14:2}:${s:17:2}" +%s 2> /dev/null \
-        || date -j -f "%Y-%m-%d_%H-%M-%S" "${s}" +%s
-}
+BACKUP_ROOT="$(backup_remote_root)"
 
 list_dirs() { # remote path -> directory names, one per line; non-zero if rclone fails
     local out
@@ -92,14 +82,14 @@ STALE=0
 printf '\n%-16s %-22s %s\n' NODE NEWEST-BACKUP AGE
 while read -r node; do
     [[ -n "${node}" ]] || continue
-    newest="$(list_dirs "${BACKUP_ROOT}/${node}" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$' | sort | tail -n 1 || true)"
+    newest="$(list_dirs "${BACKUP_ROOT}/${node}" | grep -E "${BACKUP_DATED_RE}" | sort | tail -n 1 || true)"
     if [[ -z "${newest}" ]]; then
         printf '%-16s %-22s %s\n' "${node}" "-" "none"
         echo "WARNING: ${node} has no backups on the remote."
         STALE=1
         continue
     fi
-    age_hours=$(((NOW - $(stamp_to_epoch "${newest}")) / 3600))
+    age_hours=$(((NOW - $(backup_stamp_to_epoch "${newest}")) / 3600))
     printf '%-16s %-22s %sh (%sd)\n' "${node}" "${newest}" "${age_hours}" $((age_hours / 24))
     if ((age_hours > MAX_AGE_HOURS)); then
         echo "WARNING: ${node} newest backup is ${age_hours}h old, older than the ${MAX_AGE_HOURS}h threshold."

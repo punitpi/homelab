@@ -35,6 +35,7 @@
     - restore_latest.sh
     - backup_preflight.sh
     - backup_retention.py
+    - backup_lib.sh
     - restore_drill.sh
 
 - name: Create backup cron job for primary nodes

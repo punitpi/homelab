@@ -23,23 +23,12 @@ export RCLONE_CONFIG="${RCLONE_CONFIG:-/home/homelab/.config/rclone/rclone.conf}
 STACKS_PATH="${STACKS_PATH:-/opt/stacks}"
 DRILL_TMPDIR="${DRILL_TMPDIR:-/var/tmp}"
 
-# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
+# shellcheck source=scripts/backup_lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/backup_lib.sh"
+load_env "${STACKS_PATH}/env" || exit 1
 
-export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
-# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
-export $(grep -v '^#' "${STACKS_PATH}/env/secrets.env" | xargs)
-if [ -f "${STACKS_PATH}/env/local.env" ]; then
-    # shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
-    export $(grep -v '^#' "${STACKS_PATH}/env/local.env" | xargs)
-fi
-
-SOURCE_NODE="${1:-${NODE_NAME:-$(hostname -s)}}"
-RCLONE_REMOTE="${RCLONE_REMOTE_NAME:-b2-crypt}"
-if [[ "${RCLONE_REMOTE}" == *"-crypt"* ]]; then
-    B2_REMOTE="${RCLONE_REMOTE}:rpi-homelab-backup"
-else
-    B2_REMOTE="${RCLONE_REMOTE}:${B2_BUCKET}"
-fi
+SOURCE_NODE="${1:-$(backup_node_name)}"
+B2_REMOTE="$(backup_remote_root)"
 
 SCRATCH=""
 # shellcheck disable=SC2329 # runs through the EXIT trap below
@@ -56,22 +45,15 @@ die() {
     exit 1
 }
 
-stamp_to_epoch() { # YYYY-MM-DD_HH-MM-SS (node local time) -> epoch, GNU or BSD date
-    local s="$1"
-    date -d "${s:0:10} ${s:11:2}:${s:14:2}:${s:17:2}" +%s 2> /dev/null \
-        || date -j -f "%Y-%m-%d_%H-%M-%S" "${s}" +%s
-}
-
 # --- Find the newest backup ---
-LATEST="$(rclone lsd "${B2_REMOTE}/${SOURCE_NODE}" 2> /dev/null | awk '{print $NF}' \
-    | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$' | sort | tail -n 1 || true)"
+LATEST="$(backup_latest "$(backup_node_base "${SOURCE_NODE}")" || true)"
 [[ -n "${LATEST}" ]] || die "no backups found for node '${SOURCE_NODE}' under ${B2_REMOTE} (backups are keyed by the inventory node name)"
-BACKUP_PATH="${B2_REMOTE}/${SOURCE_NODE}/${LATEST}"
+BACKUP_PATH="$(backup_node_base "${SOURCE_NODE}")/${LATEST}"
 
 SIZE_JSON="$(rclone size --json "${BACKUP_PATH}")" || die "cannot read ${BACKUP_PATH}"
 FILES="$(sed -n 's/.*"count":\([0-9]*\).*/\1/p' <<< "${SIZE_JSON}")"
 BYTES="$(sed -n 's/.*"bytes":\([0-9]*\).*/\1/p' <<< "${SIZE_JSON}")"
-AGE_HOURS=$((($(date +%s) - $(stamp_to_epoch "${LATEST}")) / 3600))
+AGE_HOURS=$((($(date +%s) - $(backup_stamp_to_epoch "${LATEST}")) / 3600))
 echo "BACKUP ${SOURCE_NODE} ${LATEST} age_hours=${AGE_HOURS} size_bytes=${BYTES:-0} files=${FILES:-0}"
 
 [[ "${FILES:-0}" -gt 0 ]] || die "the newest backup (${LATEST}) is empty"
@@ -100,13 +82,13 @@ check() { # name, command...
 # shellcheck disable=SC2329 # called indirectly through check()
 has_valid_dump() {
     local f found=1
-    for f in "${SCRATCH}"/db_dumps/postgres-dump-*.sql.gz; do
+    for f in "${SCRATCH}/${BACKUP_DIR_DBDUMPS}"/postgres-dump-*.sql.gz; do
         [[ -s "${f}" ]] && gzip -t "${f}" 2> /dev/null && found=0
     done
     return "${found}"
 }
 # shellcheck disable=SC2329 # called indirectly through check()
-dir_not_empty() { [[ -n "$(find "${SCRATCH}/appdata/$1" -type f -print -quit 2> /dev/null)" ]]; }
+dir_not_empty() { [[ -n "$(find "${SCRATCH}/${BACKUP_DIR_APPDATA}/$1" -type f -print -quit 2> /dev/null)" ]]; }
 
 check "database dump" has_valid_dump
 
@@ -115,7 +97,7 @@ if [[ -z "${EXPECTED}" ]]; then
     EXPECTED="$(cat "${STACKS_PATH}"/*/compose.yml 2> /dev/null | grep -o 'APPDATA_PATH}/[A-Za-z0-9_.-]*' | sed 's#.*/##' | sort -u | tr '\n' ' ' || true)"
 fi
 if [[ -z "${EXPECTED// /}" ]]; then
-    EXPECTED="$(find "${SCRATCH}/appdata" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2> /dev/null | sort | tr '\n' ' ')"
+    EXPECTED="$(find "${SCRATCH}/${BACKUP_DIR_APPDATA}" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2> /dev/null | sort | tr '\n' ' ')"
 fi
 if [[ -z "${EXPECTED// /}" ]]; then
     echo "FAIL appdata (the backup contains no application data)"

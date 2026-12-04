@@ -11,32 +11,17 @@ RESTORE_REFERENCE_PATH="${RESTORE_REFERENCE_PATH:-/opt/backups/restored-referenc
 # Left for the next backup, which tags itself as the post-rebuild baseline and removes it.
 RESTORE_MARKER_FILE="${RESTORE_MARKER_FILE:-/opt/backups/restored-from.txt}"
 
-# Load environment variables (local.env last to override common.env)
-# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
-export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
-# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
-export $(grep -v '^#' "${STACKS_PATH}/env/secrets.env" | xargs)
-if [ -f "${STACKS_PATH}/env/local.env" ]; then
-    # shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
-    export $(grep -v '^#' "${STACKS_PATH}/env/local.env" | xargs)
-fi
+# shellcheck source=scripts/backup_lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/backup_lib.sh"
+
+# Load environment variables: common, then secrets, then local (later wins)
+load_env "${STACKS_PATH}/env" || exit 1
 
 # --- Configuration ---
 # Use NODE_NAME from env (falls back to hostname if not set)
-CURRENT_NODE="${NODE_NAME:-$(hostname -s)}"
-# Use RCLONE_REMOTE_NAME from common.env (defaults to b2-crypt for encryption)
-RCLONE_REMOTE="${RCLONE_REMOTE_NAME:-b2-crypt}"
-
-# For crypt remotes (like b2-crypt), the bucket is already in the remote config
-# For direct remotes (like b2), we need to append the bucket
-if [[ "${RCLONE_REMOTE}" == *"-crypt"* ]]; then
-    # Crypt remote - bucket already included in remote config
-    # All backups are under rpi-homelab-backup/ subfolder
-    B2_REMOTE="${RCLONE_REMOTE}:rpi-homelab-backup"
-else
-    # Direct remote - append bucket name
-    B2_REMOTE="${RCLONE_REMOTE}:${B2_BUCKET}"
-fi
+CURRENT_NODE="$(backup_node_name)"
+# The layout (remote, node key, which set is "latest") comes from backup_lib.sh, shared with backup.
+B2_REMOTE="$(backup_remote_root)"
 
 # Parse arguments - handle --test flag first
 TEST_MODE=false
@@ -58,9 +43,8 @@ echo "Restore process started at $(date)"
 echo "=========================================="
 
 # --- Find the backup first, before anything is stopped or written ---
-# Only dated backup sets count (with-media sets are kept apart); the newest sorts last.
-LATEST_BACKUP=$(rclone lsd "${B2_REMOTE}/${RESTORE_SOURCE_HOST}" 2>/dev/null \
-    | awk '{print $NF}' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$' | sort | tail -n 1 || true)
+# Only dated backup sets count (with-media sets are kept apart).
+LATEST_BACKUP="$(backup_latest "$(backup_node_base "${RESTORE_SOURCE_HOST}")" || true)"
 
 if [ -z "${LATEST_BACKUP}" ]; then
     echo "ERROR: No backups found for node '${RESTORE_SOURCE_HOST}' under ${B2_REMOTE}."
@@ -69,7 +53,7 @@ if [ -z "${LATEST_BACKUP}" ]; then
     exit 1
 fi
 
-BACKUP_PATH="${B2_REMOTE}/${RESTORE_SOURCE_HOST}/${LATEST_BACKUP}"
+BACKUP_PATH="$(backup_node_base "${RESTORE_SOURCE_HOST}")/${LATEST_BACKUP}"
 echo "Restoring onto node:  ${CURRENT_NODE}"
 echo "Source node:          ${RESTORE_SOURCE_HOST}"
 echo "Source backup folder: ${LATEST_BACKUP}"
@@ -110,19 +94,19 @@ docker compose -f "${STACKS_PATH}/base/compose.yml" down 2>/dev/null || echo "Ba
 echo "Services stopped."
 
 # --- Keep the backup's stack and env files aside, for reference only ---
-if rclone lsd "${BACKUP_PATH}/stacks" > /dev/null 2>&1; then
+if rclone lsd "${BACKUP_PATH}/${BACKUP_DIR_STACKS}" > /dev/null 2>&1; then
     echo "Saving the backup's stack and env files for reference in ${RESTORE_REFERENCE_PATH}/stacks (not deployed)..."
     mkdir -p "${RESTORE_REFERENCE_PATH}/stacks"
     chmod 700 "${RESTORE_REFERENCE_PATH}" "${RESTORE_REFERENCE_PATH}/stacks"
-    rclone copy "${BACKUP_PATH}/stacks" "${RESTORE_REFERENCE_PATH}/stacks" \
+    rclone copy "${BACKUP_PATH}/${BACKUP_DIR_STACKS}" "${RESTORE_REFERENCE_PATH}/stacks" \
         --progress \
         --log-level INFO
 fi
 
 # --- Restore Application Data ---
-if rclone lsd "${BACKUP_PATH}/appdata" > /dev/null 2>&1; then
+if rclone lsd "${BACKUP_PATH}/${BACKUP_DIR_APPDATA}" > /dev/null 2>&1; then
     echo "Restoring ${APPDATA_PATH}..."
-    rclone copy "${BACKUP_PATH}/appdata" "${APPDATA_PATH}" \
+    rclone copy "${BACKUP_PATH}/${BACKUP_DIR_APPDATA}" "${APPDATA_PATH}" \
         --progress \
         --log-level INFO
 else
@@ -130,9 +114,9 @@ else
 fi
 
 # --- Restore Database Dumps ---
-if rclone lsd "${BACKUP_PATH}/db_dumps" > /dev/null 2>&1; then
+if rclone lsd "${BACKUP_PATH}/${BACKUP_DIR_DBDUMPS}" > /dev/null 2>&1; then
     echo "Restoring database dumps..."
-    rclone copy "${BACKUP_PATH}/db_dumps" "${DB_DUMP_PATH}" \
+    rclone copy "${BACKUP_PATH}/${BACKUP_DIR_DBDUMPS}" "${DB_DUMP_PATH}" \
         --progress \
         --log-level INFO
 else

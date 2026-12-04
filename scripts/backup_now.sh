@@ -10,6 +10,27 @@ LOG_FILE="${LOG_FILE:-/var/log/backup.log}"
 DB_DUMP_SCRIPT="${DB_DUMP_SCRIPT:-/opt/backups/db_dump.sh}"
 STATUS_FILE="${STATUS_FILE:-/opt/backups/last-backup.json}"
 
+# shellcheck source=scripts/backup_lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/backup_lib.sh"
+
+# --- Options (checked before anything runs or is written) ---
+WITH_MEDIA=false
+COPY_TO_LINODE=false
+for arg in "$@"; do
+    case "${arg}" in
+        --with-media) WITH_MEDIA=true ;;
+        --copy-to-linode) COPY_TO_LINODE=true ;;
+        *)
+            echo "ERROR: unknown option '${arg}'. Usage: backup_now.sh [--with-media | --copy-to-linode]" >&2
+            exit 2
+            ;;
+    esac
+done
+if [[ "${WITH_MEDIA}" == true && "${COPY_TO_LINODE}" == true ]]; then
+    echo "ERROR: --with-media and --copy-to-linode cannot be combined: a with-media set is not mirrored. Run them separately." >&2
+    exit 2
+fi
+
 # --- Status record ---
 # Every run, successful or not, leaves a small JSON record at ${STATUS_FILE}; on success a
 # copy is also stored inside the backup folder on the remote. "Successful backup" for
@@ -71,36 +92,16 @@ on_exit() {
 trap 'LAST_LINE=${LINENO}' ERR
 trap on_exit EXIT
 
-# Load environment variables (local.env last to override common.env)
-# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
-export $(grep -v '^#' "${STACKS_PATH}/env/common.env" | xargs)
-# shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
-export $(grep -v '^#' "${STACKS_PATH}/env/secrets.env" | xargs)
-if [ -f "${STACKS_PATH}/env/local.env" ]; then
-    # shellcheck disable=SC2046 # intentional word splitting of KEY=VALUE pairs; replaced by the shared env loader in #14
-    export $(grep -v '^#' "${STACKS_PATH}/env/local.env" | xargs)
-fi
+# Load environment variables: common, then secrets, then local (later wins)
+load_env "${STACKS_PATH}/env" || exit 1
 
 # --- Configuration ---
 TIMESTAMP=$(date +%Y-%m-%d_%H-%M-%S)
-# Use NODE_NAME from env (falls back to hostname if not set)
-NODE_NAME="${NODE_NAME:-$(hostname -s)}"
-# Use RCLONE_REMOTE_NAME from common.env (defaults to b2-crypt for encryption)
-RCLONE_REMOTE="${RCLONE_REMOTE_NAME:-b2-crypt}"
-
-# For crypt remotes (like b2-crypt), the bucket is already in the remote config
-# For direct remotes (like b2), we need to append the bucket
-if [[ "${RCLONE_REMOTE}" == *"-crypt"* ]]; then
-    # Crypt remote - bucket already included in remote config
-    # All backups go under rpi-homelab-backup/ subfolder for organization
-    B2_REMOTE="${RCLONE_REMOTE}:rpi-homelab-backup"
-else
-    # Direct remote - append bucket name
-    B2_REMOTE="${RCLONE_REMOTE}:${B2_BUCKET}"
-fi
-
-BACKUP_BASE_PATH="${B2_REMOTE}/${NODE_NAME}"
-BACKUP_PATH="${BACKUP_BASE_PATH}/${TIMESTAMP}"
+# The layout (remote, node key, set naming) comes from backup_lib.sh, shared with restore.
+NODE_NAME="$(backup_node_name)"
+B2_REMOTE="$(backup_remote_root)"
+BACKUP_BASE_PATH="$(backup_node_base "${NODE_NAME}")"
+BACKUP_PATH="${BACKUP_BASE_PATH}/$(backup_set_name "${TIMESTAMP}")"
 
 # Create exclude file
 cat > "${EXCLUDE_FILE}" <<EOL
@@ -125,18 +126,19 @@ echo "Running database dump script..."
 "${DB_DUMP_SCRIPT}"
 
 # --- Backup Sources ---
+# Each entry is "<local path>|<folder name inside the backup set>".
 BACKUP_SOURCES=(
-    "${STACKS_PATH}"
-    "${APPDATA_PATH}"
-    "${DB_DUMP_PATH}"
+    "${STACKS_PATH}|${BACKUP_DIR_STACKS}"
+    "${APPDATA_PATH}|${BACKUP_DIR_APPDATA}"
+    "${DB_DUMP_PATH}|${BACKUP_DIR_DBDUMPS}"
 )
 
 # --- Pre-move backup logic ---
 # If the 'with-media' argument is passed, include media in the backup.
-if [[ "${1:-}" == "--with-media" ]]; then
+if [[ "${WITH_MEDIA}" == true ]]; then
     echo "--- Running PRE-MOVE backup (including media) ---"
-    BACKUP_SOURCES+=("${MEDIA_PATH}")
-    BACKUP_PATH="${BACKUP_BASE_PATH}/with-media_${TIMESTAMP}"
+    BACKUP_SOURCES+=("${MEDIA_PATH}|${BACKUP_DIR_MEDIA}")
+    BACKUP_PATH="${BACKUP_BASE_PATH}/$(backup_set_name "${TIMESTAMP}" with-media)"
 else
     echo "--- Running POST-MOVE backup (important data only) ---"
 fi
@@ -152,9 +154,10 @@ echo "B2 connection successful."
 
 # --- Run Rclone Backup ---
 echo "Starting rclone backup to ${BACKUP_PATH}..."
-for SOURCE in "${BACKUP_SOURCES[@]}"; do
+for ENTRY in "${BACKUP_SOURCES[@]}"; do
+    SOURCE="${ENTRY%%|*}"
+    DEST_NAME="${ENTRY##*|}"
     if [ -d "${SOURCE}" ]; then
-        DEST_NAME=$(basename "${SOURCE}")
         echo "Backing up ${SOURCE} to ${BACKUP_PATH}/${DEST_NAME}..."
         rclone copy "${SOURCE}" "${BACKUP_PATH}/${DEST_NAME}" \
             --exclude-from="${EXCLUDE_FILE}" \
@@ -218,7 +221,7 @@ apply_retention() {
     local now folders files input="" f rec prot prev prev_size action why pruned=0 kept=0
     [[ -f "${RETENTION_PLANNER}" ]] || { RUN_RETENTION="error: ${RETENTION_PLANNER} not found, nothing pruned"; return 1; }
     now="$(date +%Y-%m-%d_%H-%M-%S)"
-    folders="$(rclone lsd "${BACKUP_BASE_PATH}" | awk '{print $NF}' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$')" \
+    folders="$(backup_list_dated "${BACKUP_BASE_PATH}")" \
         || { RUN_RETENTION="error: could not list backups, nothing pruned"; return 1; }
     files="$(rclone lsf -R --files-only --include '/*/backup-status.json' --include '/*/.protected' "${BACKUP_BASE_PATH}")" \
         || { RUN_RETENTION="error: could not list backup records, nothing pruned"; return 1; }
@@ -268,7 +271,7 @@ apply_retention() {
 
 echo "Applying retention..."
 RETENTION_FAILED=false
-if [[ "${RUN_BACKUP_FOLDER}" == with-media_* ]]; then
+if [[ "${RUN_BACKUP_FOLDER}" == "${BACKUP_WITH_MEDIA_PREFIX}"* ]]; then
     RUN_RETENTION="skipped: with-media sets do not take part in retention"
 elif ! apply_retention; then
     RETENTION_FAILED=true
@@ -278,12 +281,13 @@ echo "Retention: ${RUN_RETENTION}"
 write_status "${STATUS_FILE}"
 
 # --- Optional: Copy to Linode Mirror ---
-if [[ "${1:-}" == "--copy-to-linode" ]]; then
+if [[ "${COPY_TO_LINODE}" == true ]]; then
     echo "--- Copying backup to Linode Object Storage ---"
-    LINODE_REMOTE="s3:${LINODE_BUCKET}"
+    LINODE_REMOTE="s3:${LINODE_BUCKET:?LINODE_BUCKET is not set}"
 
     echo "Syncing to Linode mirror..."
-    rclone sync "${BACKUP_PATH}" "${LINODE_REMOTE}/${HOSTNAME}/${TIMESTAMP}" \
+    # Keyed by the node name like everything else (not the OS hostname, which differs after a rebuild).
+    rclone sync "${BACKUP_PATH}" "${LINODE_REMOTE}/${NODE_NAME}/${TIMESTAMP}" \
         --progress \
         --log-level INFO
 

@@ -215,6 +215,14 @@ make backup-now HOST=rpi-home
 make backup-all
 ```
 
+### Backup Layout and Environment Loading
+
+`scripts/backup_lib.sh` is the one place that defines the backup layout and loads the env files. Backup, restore, the restore drill, the preflight and the database dump all source it (it is deployed next to them in `/opt/backups`), so a change to naming happens once and they agree by construction:
+
+- Sets live at `<remote>:rpi-homelab-backup/<node name>/<YYYY-MM-DD_HH-MM-SS>/{stacks,appdata,db_dumps}`; a with-media set is `with-media_<timestamp>` and never counts as the "latest" backup. The key is the inventory node name (`NODE_NAME`), also for the Linode mirror (`s3:<bucket>/<node name>/<timestamp>`).
+- Env files are loaded in the order `common.env`, `secrets.env`, `local.env` (later wins). Values are parsed as text, never executed: spaces, quotes, `=` and `#` are safe (`KEY=pa#ss` keeps the `#`; an unquoted value ends at a space followed by `#`; quoted values keep everything inside). A missing `common.env` is an error.
+- `backup_now.sh` accepts `--with-media` or `--copy-to-linode`, not both; an unknown option fails before anything runs.
+
 ### Backup Status Record
 
 Every run of `backup_now.sh` leaves a JSON record, whether it succeeded or failed, at `/opt/backups/last-backup.json` on the node. On success the same record is also stored inside the backup folder on the remote as `backup-status.json`; a backup folder without it was never completed. "Successful backup" for retention and the freshness alert means a record with `result: success`.
