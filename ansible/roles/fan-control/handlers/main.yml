@@ -1,0 +1,7 @@
+---
+- name: Announce that a reboot is required
+  ansible.builtin.debug:
+    msg: >-
+      REBOOT REQUIRED on {{ inventory_hostname }}: the fan configuration in
+      {{ fan_config_path }} changed ({{ fan_result.overlay }}) and only takes effect after
+      a reboot. This role never reboots a node.

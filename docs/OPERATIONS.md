@@ -75,6 +75,10 @@ All services are accessed via Tailscale (MagicDNS hostnames or direct ports):
 ### Check Backup Status
 
 ```bash
+# One command: confirms the remote decrypts, lists every node folder, shows each node's
+# newest backup and its age, and warns when one is older than 26 hours (read-only)
+make backup-preflight HOST=rpi-home            # add NODE=rpi-friend to check one node, MAX_AGE_HOURS=48 to change the threshold
+
 # View recent backup logs
 ssh homelab@merry "tail -n 100 /var/log/backup.log"
 
@@ -117,7 +121,17 @@ ansible all -i inventory/hosts.ini -b -m reboot -a "reboot_timeout=300"
 ** Critical: Do this monthly!**
 
 ```bash
-# Run non-destructive restore test (restores to /tmp/rclone_restore_test/)
+# Restore drill: restores the newest backup of a node into a scratch directory, checks that a
+# database dump (valid gzip) and every expected appdata directory are present, prints the
+# backup's age and size, then removes the scratch copy. Never touches live data. Exits
+# non-zero if the backup is missing, empty, or fails any check.
+make restore-drill HOST=rpi-friend NODE=rpi-home     # run on rpi-friend, drilling rpi-home's backup
+
+# Output: one BACKUP line (node, folder, age_hours, size_bytes, files), then PASS/FAIL per check.
+# Expected appdata directories come from the deployed compose files; override with
+# DRILL_APPDATA_DIRS="paperless mealie". Scratch space defaults to /var/tmp (DRILL_TMPDIR).
+
+# Older, manual variant: restore to /tmp/rclone_restore_test/ and inspect by hand
 make restore-test HOST=rpi-friend
 
 # Verify restored data
@@ -153,7 +167,31 @@ ssh homelab@merry "systemctl --failed"
 ssh homelab@merry "grep 'Failed password' /var/log/auth.log | tail -n 20"
 ```
 
-### Backup Retention Management
+### Backup Retention
+
+`backup_now.sh` prunes only after the new backup has completed and been recorded, so a failed run never deletes anything. `backup_retention.py` decides what goes (it only plans; the script does the deleting). A set is kept if any of these holds:
+
+| Rule | Default | Variable |
+| --- | --- | --- |
+| It is the newest successful set | always | |
+| It is among the newest N successful sets, whatever their age | 3 | `RETENTION_MIN_KEEP` |
+| It is the newest of its calendar day, for recent days | 7 days | `RETENTION_DAILY_DAYS` |
+| It is the newest of its ISO week, for the weeks after that | 4 weeks | `RETENTION_WEEKLY_WEEKS` |
+| It is the newest of its month, for the months after that | 6 months | `RETENTION_MONTHLY_MONTHS` |
+| It holds a `.protected` marker | always | |
+
+What counts as a successful set: one with a `backup-status.json` (see Backup Status Record). A set with no record that is older than the oldest set that has one predates records ("legacy") and counts as successful. This is a deliberate trade-off: a half-written set from before records existed cannot be told from a good one, so it is treated as good until it ages out of the policy. Restore, the drill and the preflight use the newest set that has a record, never a newer partial one. A set with no record that is newer than that never completed: it does not count, and is pruned once older than `RETENTION_INCOMPLETE_GRACE_HOURS` (48; a younger one may be a run in progress). With-media sets do not take part.
+
+**Sanity check.** If the new set is smaller than `RETENTION_MIN_SIZE_PERCENT` (50) of the previous successful set, nothing is pruned and the status record's `retention` field says `skipped: ...` with the sizes. This is what stops a nearly empty backup after a rebuild from evicting the real ones.
+
+**Protected sets.** A restore marks the set it restored from as protected, and the next backup on that node is tagged `baseline: true` in its record (the start of a new history after a rebuild). To pin a set by hand, or release one:
+
+```bash
+echo pinned | rclone rcat b2-crypt:rpi-homelab-backup/rpi-home/2026-12-03_03-00-01/.protected
+rclone deletefile b2-crypt:rpi-homelab-backup/rpi-home/2026-12-03_03-00-01/.protected
+```
+
+The `retention` field of the status record reports the outcome of the last run (`ok: pruned 2, kept 9`, `skipped: ...`, or `error: ...`, which also fails the run).
 
 ```bash
 # List backup contents
@@ -177,6 +215,41 @@ make backup-now HOST=rpi-home
 make backup-all
 ```
 
+### Backup Layout and Environment Loading
+
+`scripts/backup_lib.sh` is the one place that defines the backup layout and loads the env files. Backup, restore, the restore drill, the preflight and the database dump all source it (it is deployed next to them in `/opt/backups`), so a change to naming happens once and they agree by construction:
+
+- Sets live at `<remote>:rpi-homelab-backup/<node name>/<YYYY-MM-DD_HH-MM-SS>/{stacks,appdata,db_dumps}`; a with-media set is `with-media_<timestamp>` and never counts as the "latest" backup. The key is the inventory node name (`NODE_NAME`), also for the Linode mirror (`s3:<bucket>/<node name>/<timestamp>`).
+- Env files are loaded in the order `common.env`, `secrets.env`, `local.env` (later wins). Values are parsed as text, never executed: spaces, quotes, `=` and `#` are safe (`KEY=pa#ss` keeps the `#`; an unquoted value ends at a space followed by `#`; quoted values keep everything inside). A missing `common.env` is an error.
+- `backup_now.sh` accepts `--with-media` or `--copy-to-linode`, not both; an unknown option fails before anything runs.
+
+### Backup Status Record
+
+Every run of `backup_now.sh` leaves a JSON record, whether it succeeded or failed, at `/opt/backups/last-backup.json` on the node. On success the same record is also stored inside the backup folder on the remote as `backup-status.json`; a backup folder without it was never completed. "Successful backup" for retention and the freshness alert means a record with `result: success`.
+
+| Field | Meaning |
+| --- | --- |
+| `node` | Inventory node name (the key the backups are stored under) |
+| `result` | `success` or `failure` |
+| `started`, `finished` | UTC, ISO-8601 (`2026-12-03T03:00:12Z`) |
+| `backup` | Backup folder name this record describes (empty when the run failed before one existed) |
+| `size_bytes`, `object_count` | Size and file count of the backup set as stored on the remote (not counting the record itself); 0 on failure |
+| `baseline` | `true` for the first backup after a restore (start of a new history) |
+| `restored_from` | For a baseline, the `node/folder` that was restored; otherwise `null` |
+| `retention` | Outcome of the retention step of this run (see Backup Retention); `null` on failure |
+| `error` | Why it failed, otherwise `null` |
+
+The script exits non-zero on any failure, so cron and `systemd-run` see it. A step that fails after the backup was uploaded (retention, Linode mirror) also exits non-zero, but the backup stays recorded as a success because the set itself is complete.
+
+### rclone Configuration Escrow
+
+Every backup is encrypted with an rclone crypt remote, so the backups are unreadable without the node's `rclone.conf` (B2 key plus the crypt `password` and `password2`). The file is not in the repository and Ansible does not manage it. It must exist in two places other than the node it protects:
+
+1. The same file on the other node (`/home/homelab/.config/rclone/rclone.conf`). Do not rely on this alone: a rebuild of both nodes, or a standby copy that predates a change, loses it.
+2. A password-manager entry holding the complete `rclone.conf` text, with a note of which B2 bucket and crypt remote it belongs to. This is the copy that survives losing both nodes. Update it whenever the file changes (new remote, rotated key).
+
+No secret belongs in this repository, issues or chat. To prove a copy is good, put it on a node and run `make backup-preflight HOST=<node>`: it fails if the remote cannot be read or decrypted, and a `bad PKCS#7 padding` error means the crypt password or salt is wrong.
+
 ### View Backup History
 
 ```bash
@@ -198,19 +271,19 @@ ssh homelab@ub-friend-blue "ls -lh /tmp/rclone_restore_test/"
 
 #### Destructive Full Restore
 
-** WARNING: This will overwrite existing data!**
+** WARNING: This will overwrite existing application data!**
+
+The restore brings back **application data and database dumps only**. The deployed compose and env files in `/opt/stacks` belong to the repo and Ansible and are never overwritten, so a restore cannot change which image versions run. The backup's old copies of them are saved to `/opt/backups/restored-reference/stacks` (mode 0700) in case you need to look something up, for example a variable that was lost.
+
+Before it changes anything the script finds the newest backup for the source node and prints the node and folder it will use. If the node has no backups it exits non-zero without stopping any service. Backups are keyed by the inventory node name (`rpi-home`), not the OS hostname.
 
 ```bash
-# Stop all services first
-ssh homelab@merry "cd /opt/stacks/apps && docker compose down"
-ssh homelab@merry "cd /opt/stacks/base && docker compose down"
-
-# Restore from backup
+# Restore from backup (stops the stacks, restores data, asks for confirmation first)
 make restore-latest HOST=rpi-home
 
-# Restart services
-ssh homelab@merry "cd /opt/stacks/base && docker compose up -d"
-ssh homelab@merry "cd /opt/stacks/apps && docker compose up -d"
+# Redeploy the stacks from the repo, then the apps
+make deploy-base          # also recreates the app database roles (db_bootstrap.sh)
+make deploy-apps target=rpi-home
 
 # Verify services are running
 ssh homelab@merry "docker ps"
@@ -250,6 +323,57 @@ sudo nano /opt/backups/backup_now.sh
 ```
 
 ---
+
+## Fan Control
+
+Both nodes are Raspberry Pi 4 boards, which have no fan header: a fan is wired to a GPIO pin and switched in software. The `fan-control` role writes one managed block into the node's boot configuration (`/boot/firmware/config.txt`) from a per-node **fan profile**. A node with no profile is left untouched, and the role never reboots a node (`merry` runs the apps), so a change only takes effect when you reboot.
+
+### Declare a profile
+
+In `inventory/host_vars/<node name>.yml` (for example `rpi-home.yml`):
+
+```yaml
+fan_profile:
+  mode: speed          # speed (PWM) or onoff
+  gpio_pin: 18         # BCM GPIO number driving the transistor or MOSFET
+  steps:               # optional, up to four; these are the defaults for speed mode
+    - { temp: 50000, hyst: 5000, speed: 90 }    # temp and hyst in millidegrees C
+    - { temp: 60000, hyst: 5000, speed: 150 }
+    - { temp: 70000, hyst: 5000, speed: 255 }
+```
+
+Rules (checked at deploy time, failing with the node name and reason): thresholds strictly increasing; each hysteresis smaller than the gap to the previous threshold; speed 0 to 255; `onoff` takes exactly one step. With only `mode` and `gpio_pin` the default curve above is used. The overlay is chosen from what the node ships: `pwm-fan` (hardware PWM, GPIO 12, 13, 18 or 19 only) when present and the pin allows it, else `pwm-gpio-fan` (software PWM, any pin), and `gpio-fan` for `onoff`. Raspberry Pi OS (`merry`) has all three; Ubuntu (`ub-friend-blue`) has no `pwm-fan`, so a speed profile there uses software PWM. Removing a profile removes the block the role added. Pins with another default function (audio on 12, 13, 18 and 19, I2C, SPI, serial) deploy with a warning.
+
+```bash
+make deploy-fan-control target=rpi-home CHECK=1   # show the exact change, change nothing
+make deploy-fan-control target=rpi-home           # apply; prints REBOOT REQUIRED if anything changed
+# then reboot when it suits you, and:
+make check-fan                                    # read-only: overlay configured and loaded, temperature, throttling
+```
+
+`make check-fan` flags `PENDING REBOOT` (configured but not loaded), `NO FAN ACTIVITY` (at or above the first threshold while the fan reports no cooling: dead fan or wiring) and reports an unreachable node without failing the run. The throttling flag needs `vcgencmd` as root, so it shows as unavailable when run as `homelab`.
+
+### Wiring a fan that has its own control wire (merry)
+
+Many small 5 V Pi fans have three wires: red (5 V), black (ground) and blue (control input, with a driver already built in). These need no MOSFET: red to pin 4 (5 V), black to pin 6 (ground), blue to the GPIO the profile names. Merry's fan is wired red to pin 4, black to pin 6, blue to **pin 12 = GPIO 18** (hardware PWM, so `pwm-fan` is used), and its profile is in `inventory/host_vars/rpi-home.yml`. Whether the blue input accepts true PWM speed control or only on/off is not verified for this fan: if it only switches, set `mode: onoff` with one step, or expect the fan to behave as on/off at any speed above its threshold. Merry's `dtparam=audio=on` shares the PWM block with GPIO 18; nothing uses analogue audio on a headless node, so this is expected to be harmless but is unverified.
+
+### Wiring a 3-pin fan with no control wire
+
+A 3-pin fan (supply, ground, tach) has no PWM input, so its speed is changed by switching its supply through a transistor or MOSFET driven from the GPIO pin:
+
+1. Fan supply (red) to the supply rail, **not** through the GPIO.
+2. Fan ground (black) to the **drain** of an N-channel logic-level MOSFET (or the collector of an NPN transistor); the source (emitter) goes to ground.
+3. GPIO pin to the gate (base) through a resistor, about 220 ohm to 1 kohm for a MOSFET or 1 kohm for a transistor, with a 10 kohm pull-down from gate to ground so the fan is off while the Pi boots.
+4. A flyback diode across the fan (cathode to supply) if it is a brushed or large fan.
+5. The tach wire (yellow) is not connected: none of the overlays read it.
+
+**Voltage:** a 5 V fan can take its supply from the Pi's 5 V pin (mind its current). A **12 V fan needs its own 12 V supply** and a MOSFET rated for it, with the grounds joined; never feed 12 V to the Pi or to a GPIO. The GPIO is 3.3 V, so use a logic-level MOSFET.
+
+**Verify once:** with the fan configured and the node rebooted, load the CPU (`stress-ng --cpu 4`, if installed, or a few busy loops) and watch `make check-fan` and the sound of the fan as the temperature crosses each threshold. Software PWM may make a fan hum or whine; use a hardware-PWM pin on `merry`, or a different fan.
+
+### Known unknowns (confirm on the first real deploy)
+
+The exact `pwm-fan` pin parameter (`fan_gpio_<pin>`), the PWM frequency of the overlays, whether both operating systems use `/boot/firmware/config.txt`, the thermal cooling-device names `check-fan` matches, and how a given fan behaves at low duty cycles are unverified. On `ub-friend-blue` the overlays directory holds a `.bak` copy of **every** overlay (350 files, not just the fan ones), which looks like a firmware package update's backup. The role ignores them and `check-fan` only counts them.
 
 ## Failover
 

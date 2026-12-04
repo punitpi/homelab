@@ -69,15 +69,17 @@ validate_secrets() {
 
 # Every ${VAR} interpolated by the base and apps stacks must be defined in an env file
 # (a missing one reaches the container as an empty string and fails late, at runtime).
+# Usage: validate_compose_vars <env file>...  (CI has no secrets.env, so it passes secrets.example.env)
 validate_compose_vars() {
     local missing=0 var
     echo -e "\n🔑 Checking variables used by the stacks are defined:"
-    for var in $(grep -ohE '\$\{[A-Z][A-Z0-9_]*\}' stacks/base/compose.yml stacks/apps/compose.yml | tr -d '${}' | sort -u); do
-        if ! grep -qE "^${var}=" env/common.env env/secrets.env env/local.env 2>/dev/null; then
-            echo -e "  ❌ ${var} ${RED}used in a compose file but not defined in env/*.env${NC}"
+    # shellcheck disable=SC2016 # the ${} in tr's set is literal text to delete, not an expansion
+    while read -r var; do
+        if ! grep -qE "^${var}=" "$@" 2>/dev/null; then
+            echo -e "  ❌ ${var} ${RED}used in a compose file but not defined in $*${NC}"
             missing=$((missing + 1))
         fi
-    done
+    done < <(grep -ohE '\$\{[A-Z][A-Z0-9_]*\}' stacks/base/compose.yml stacks/apps/compose.yml | tr -d '${}' | sort -u)
     [[ $missing -eq 0 ]] && echo -e "  ✅ all compose variables ${GREEN}defined${NC}"
     return $missing
 }
@@ -99,6 +101,10 @@ FILES=(
 )
 
 for file in "${FILES[@]}"; do
+    # CI has no secrets.env (it is gitignored); the example template stands in for it there.
+    if [[ "$CI_MODE" == "ci" && "$file" == "env/secrets.env" ]]; then
+        file="env/secrets.example.env"
+    fi
     if ! check_file "$file"; then
         ERRORS=$((ERRORS + 1))
     fi
@@ -110,6 +116,9 @@ if [[ ! -f "env/secrets.env" ]]; then
     if [[ -f "env/secrets.example.env" ]]; then
         if [[ "$CI_MODE" == "ci" ]]; then
             echo -e "  ${GREEN}✅ secrets.example.env template exists (CI mode)${NC}"
+            # No secrets in CI, but every variable the stacks use must still be declared somewhere:
+            # the example template is where a new secret has to be added.
+            validate_compose_vars env/common.env env/secrets.example.env || ERRORS=$((ERRORS + 1))
         else
             echo -e "  ${YELLOW}⚠️  Please copy secrets.example.env to secrets.env and fill in values${NC}"
         fi
@@ -117,7 +126,7 @@ if [[ ! -f "env/secrets.env" ]]; then
 else
     if [[ "$CI_MODE" != "ci" ]]; then
         validate_secrets "env/secrets.env" || ERRORS=$((ERRORS + 1))
-        validate_compose_vars || ERRORS=$((ERRORS + 1))
+        validate_compose_vars env/common.env env/secrets.env env/local.env || ERRORS=$((ERRORS + 1))
     else
         echo -e "  ${GREEN}✅ secrets.env exists (skipping validation in CI mode)${NC}"
     fi
@@ -126,11 +135,15 @@ fi
 # Check Docker Compose syntax
 echo -e "\n🐳 Validating Docker Compose files:"
 if command -v docker >/dev/null 2>&1; then
+    # Render each stack with the env files it would get on a node (the example template in CI).
+    COMPOSE_ENV=(--env-file env/common.env)
+    if [[ -f env/secrets.env ]]; then COMPOSE_ENV+=(--env-file env/secrets.env); else COMPOSE_ENV+=(--env-file env/secrets.example.env); fi
+    [[ -f env/local.env ]] && COMPOSE_ENV+=(--env-file env/local.env)
     for stack in stacks/*/compose.yml; do
-        if docker compose -f "$stack" config >/dev/null 2>&1; then
-            echo -e "  ✅ $(basename $(dirname $stack)) ${GREEN}valid${NC}"
+        if docker compose "${COMPOSE_ENV[@]}" -f "$stack" config >/dev/null 2>&1; then
+            echo -e "  ✅ $(basename "$(dirname "$stack")") ${GREEN}valid${NC}"
         else
-            echo -e "  ❌ $(basename $(dirname $stack)) ${RED}invalid syntax${NC}"
+            echo -e "  ❌ $(basename "$(dirname "$stack")") ${RED}invalid syntax${NC}"
             ERRORS=$((ERRORS + 1))
         fi
     done

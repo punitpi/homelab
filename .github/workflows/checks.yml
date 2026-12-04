@@ -1,0 +1,33 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: ci/requirements.txt
+
+      - name: Install tools
+        run: |
+          pip install -r ci/requirements.txt
+          ansible-galaxy collection install -r ansible/requirements.yml
+          sudo apt-get update
+          sudo apt-get install -y rclone
+
+      # No secrets are used or needed: validation runs in CI mode against env/secrets.example.env.
+      - name: Run the checks
+        run: ./scripts/ci_checks.sh

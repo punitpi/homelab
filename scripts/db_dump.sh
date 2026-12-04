@@ -1,20 +1,22 @@
 #!/bin/bash
 set -euo pipefail
 
-# Load environment variables
-source /opt/stacks/env/common.env
-source /opt/stacks/env/secrets.env
+# Load environment variables: common, then secrets, then local (same loader as backup and restore)
+STACKS_PATH="${STACKS_PATH:-/opt/stacks}"
+# shellcheck source=scripts/backup_lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/backup_lib.sh"
+load_env "${STACKS_PATH}/env" || exit 1
 
 # Ensure dump directory exists
-mkdir -p ${DB_DUMP_PATH}
-chmod 700 ${DB_DUMP_PATH}
+mkdir -p "${DB_DUMP_PATH}"
+chmod 700 "${DB_DUMP_PATH}"
 
 echo "--- Starting database dump process ---"
 
 # --- PostgreSQL Dump ---
 echo "Dumping PostgreSQL databases..."
 PG_DUMP_FILE="${DB_DUMP_PATH}/postgres-dump-$(date +%Y%m%d-%H%M%S).sql.gz"
-docker exec postgres-base pg_dumpall -U ${POSTGRES_USER} | gzip > ${PG_DUMP_FILE}
+docker exec postgres-base pg_dumpall -U "${POSTGRES_USER}" | gzip > "${PG_DUMP_FILE}"
 echo "PostgreSQL dump complete: ${PG_DUMP_FILE}"
 
 # --- MariaDB/MySQL Dump (Example, commented out) ---

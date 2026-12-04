@@ -21,7 +21,9 @@ Naming used throughout:
 - The restore itself caused two follow-on breakages (stale stack files overwrote the deployed ones). Both were fixed.
 - End state: all 10 app services respond, the dashboard loads over HTTPS, 9 Paperless documents were re-imported from an older B2 copy, and the real 2025 backups were archived so retention cannot delete them.
 
-## 2. The order that worked (use this as the runbook)
+## 2. The order that worked (as it happened; the current runbook is `docs/DISASTER-RECOVERY.md`)
+
+> Historical record. Steps 9 and 10 below describe the restore as it behaved then (it overwrote `/opt/stacks`). That has since been fixed; follow `docs/DISASTER-RECOVERY.md`, not this list.
 
 Run from the Mac in the repo unless a step says "on the Pi". Tailscale must be running on the Mac (`sudo tailscale up`).
 
@@ -80,7 +82,7 @@ Run from the Mac in the repo unless a step says "on the Pi". Tailscale must be r
 
 ## 3. Problems hit and how each was fixed
 
-1. **Restore was a year old.** Newest rpi-home backup was `2025-11-03_13-18-36`; rpi-friend's last was `2025-11-03_22-37-36`. Cause of the backup stop is **unknown and unverified** (the old node's `/var/log/backup.log` was not available). Effects: Homarr started empty, Paperless had no data.
+1. **Restore was a year old.** Newest rpi-home backup was `2025-11-03_13-18-36`; rpi-friend's last was `2025-11-03_22-37-36`. Cause of the backup stop: **found on 4 Dec 2026, by inspecting the live nodes.** The cron jobs ran as the `homelab` user with `sudo backup_now.sh >> /var/log/backup.log`; the shell that opens that redirect is `homelab`'s, not sudo's, and logrotate (`create 0644 root root`) had recreated the log as root. From then on every nightly run failed with "Permission denied" before the script started, and nothing was logged. On `ub-friend-blue` the root-owned empty log is dated 4 Nov 2025, the day after its last backup; `merry` had the same file after the rebuild. Fixed by removing the redirect from the cron jobs (the script logs itself, as root). Effects: Homarr started empty, Paperless had no data.
 2. **Services "DOWN" right after deploy.** Mealie, Sterling PDF and Open WebUI were just slow to start on the Pi (load average above 5). They were fine a few minutes later.
 3. **Paperless crash loop: `Role "paperless" does not exist`.** Postgres only runs its init script when the data directory is empty. The restore put a cluster there first, so the role and database were never created. Fix: created the role and database manually in `postgres-base`.
 4. **Paperless still failing: password authentication failed.** The base `.env` had been overwritten by the 2025 restore and lacked `PAPERLESS_DB_PASSWORD`, so the Postgres container saw an empty value and the role was created with an empty password. Fix: `ALTER ROLE paperless PASSWORD` using the value from the Paperless container's own environment, piped without printing it, then restarted Paperless. First-run migrations take a couple of minutes on the Pi.
@@ -122,4 +124,4 @@ Not verified:
 
 ## 7. Lessons (tracked in the spec)
 
-The defects above are scoped in GitHub issue #1 (monitored backups, safe retention, a restore that does not overwrite deployed stack files, idempotent DB role creation, a single rebuild runbook). `docs/DISASTER-RECOVERY.md` is stale (restic, FreshRSS, AdGuard) and should not be followed; use section 2 here until #1 replaces it.
+The defects above are scoped in GitHub issue #1 (monitored backups, safe retention, a restore that does not overwrite deployed stack files, idempotent DB role creation, a single rebuild runbook). `docs/DISASTER-RECOVERY.md` has since been rewritten as the single rebuild runbook.

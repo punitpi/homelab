@@ -1,0 +1,4 @@
+---
+# Timezone for the apps and backup stamps (written to local.env). rpi-friend (ub-friend-blue) is in India.
+node_timezone: Asia/Kolkata
+# No fan_profile on purpose: there is no fan on this node.

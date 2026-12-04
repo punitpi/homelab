@@ -63,6 +63,9 @@ Run `make help` for the full list.
 | `make check-health` / `make check-urls HOST=<node>` | Base containers / app endpoints          |
 | `make backup-now HOST=<node>`             | Run a backup now                                   |
 | `make restore-test HOST=<node>`           | Non-destructive restore into `/tmp` on the node    |
+| `make backup-preflight HOST=<node>`       | Is the backup remote readable, and how old is each node's newest backup |
+| `make restore-drill HOST=<node>`          | Restore the newest backup to scratch and check it (monthly) |
+| `make test`                               | Shell tests for backup, restore and retention      |
 | `make failover`                           | Switch the apps to the other node                  |
 | `make update-images`                      | Pull new images and recreate changed containers    |
 
@@ -77,11 +80,11 @@ Run `make help` for the full list.
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): daily tasks, backups, failover, maintenance
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): common problems and fixes
 - [docs/RCLONE-MOUNTS.md](docs/RCLONE-MOUNTS.md): cloud storage mounts for Audiobookshelf
-- [docs/TESTING.md](docs/TESTING.md): test scenarios; partly out of date (restore sections describe restic and removed apps)
+- [docs/TESTING.md](docs/TESTING.md): test scenarios and the `make test` harness; some manual scenarios predate the current apps
 
 **Recovery**
-- [docs/RECOVERY-LOG-2026-11-rpi-home.md](docs/RECOVERY-LOG-2026-11-rpi-home.md): the steps that worked when rebuilding `rpi-home` in November 2026
-- [docs/DISASTER-RECOVERY.md](docs/DISASTER-RECOVERY.md): out of date (describes restic and removed apps); being rewritten
+- [docs/RECOVERY-LOG-2026-11-rpi-home.md](docs/RECOVERY-LOG-2026-11-rpi-home.md): history of the November 2026 rebuild of `rpi-home` and every problem hit (the runbook is derived from it)
+- [**docs/DISASTER-RECOVERY.md**](docs/DISASTER-RECOVERY.md): **start here when a node dies.** One runbook from a fresh OS to a fully restored node, plus the other failure cases
 
 **Networking and TLS**
 - [docs/TRAEFIK-HTTPS-SETUP.md](docs/TRAEFIK-HTTPS-SETUP.md), [docs/TAILSCALE-TLS-SETUP.md](docs/TAILSCALE-TLS-SETUP.md), [docs/DNS-CONFIGURATION.md](docs/DNS-CONFIGURATION.md)

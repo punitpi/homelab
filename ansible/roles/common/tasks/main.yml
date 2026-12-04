@@ -22,12 +22,25 @@
     group: '{{ ansible_user }}'
     mode: '0644'
 
+# The nodes are in different places (merry in Austria, rpi-friend in India), so the timezone cannot
+# live in the shared common.env. local.env is merged last, so this overrides common.env's default.
+- name: Set TZ in local.env to the node's timezone
+  ansible.builtin.lineinfile:
+    path: '{{ STACKS_PATH }}/env/local.env'
+    line: 'TZ={{ node_timezone }}'
+    regexp: '^TZ='
+    create: true
+    owner: '{{ ansible_user }}'
+    group: '{{ ansible_user }}'
+    mode: '0644'
+  when: node_timezone is defined
+
 - name: Set NODE_NAME in local.env
   ansible.builtin.lineinfile:
     path: '{{ STACKS_PATH }}/env/local.env'
     line: 'NODE_NAME={{ inventory_hostname }}'
     regexp: '^NODE_NAME='
-    create: yes
+    create: true
     owner: '{{ ansible_user }}'
     group: '{{ ansible_user }}'
     mode: '0644'
@@ -52,7 +65,7 @@
     owner: '{{ ansible_user }}'
     group: '{{ ansible_user }}'
     mode: '0600'
-  ignore_errors: true # Allow this to fail if secrets.env doesn't exist
+  ignore_errors: true # noqa: ignore-errors  (secrets.env is optional here: the vault can supply the secrets instead)
   when: vault_stack_secrets is not defined
 
 - name: Copy backup scripts
@@ -66,6 +79,10 @@
     - backup_now.sh
     - db_dump.sh
     - restore_latest.sh
+    - backup_preflight.sh
+    - backup_retention.py
+    - backup_lib.sh
+    - restore_drill.sh
 
 - name: Copy application init scripts
   ansible.builtin.copy:
@@ -76,3 +93,4 @@
     mode: '0755'
   loop:
     - code-server-init.sh
+    - db_bootstrap.sh

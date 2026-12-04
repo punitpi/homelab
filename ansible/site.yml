@@ -15,18 +15,18 @@
   tags: [apps]
   tasks:
     - name: Check if APPS_ENABLED is true in local.env
-      ansible.builtin.shell: grep -q '^APPS_ENABLED=true' {{ STACKS_PATH }}/env/local.env
+      ansible.builtin.command: grep -q '^APPS_ENABLED=true' {{ STACKS_PATH }}/env/local.env
       register: apps_enabled_check
       failed_when: false
       changed_when: false
 
     - name: Deploy apps if enabled
-      include_role:
+      ansible.builtin.include_role:
         name: common
       when: apps_enabled_check.rc == 0
 
     - name: Deploy apps stack
-      include_role:
+      ansible.builtin.include_role:
         name: compose-deploy
       vars:
         stack_name: apps
@@ -55,3 +55,10 @@
   tags: [rclone-mount]
   roles:
     - role: rclone-mount
+
+- name: Configure Fan Control
+  hosts: rpi_nodes
+  become: true
+  tags: [fan-control]
+  roles:
+    - role: fan-control

@@ -15,7 +15,7 @@
     group: '{{ ansible_user }}'
     mode: '0644'
 
-- name: Create merged .env file for {{ stack_name }} stack
+- name: Create the merged .env file for the stack
   ansible.builtin.shell: |
     cat {{ STACKS_PATH }}/env/common.env > {{ STACKS_PATH }}/{{ stack_name }}/.env
     if [ -f {{ STACKS_PATH }}/env/secrets.env ]; then
@@ -29,6 +29,7 @@
   args:
     executable: /bin/bash
   become: true
+  changed_when: true  # always rewrites the file
 
 - name: Create Traefik config directory for base stack
   ansible.builtin.file:
@@ -84,7 +85,7 @@
 
 - name: Process Traefik static config with envsubst
   ansible.builtin.shell: |
-    set -e
+    set -eo pipefail
     # Source env file and extract just the vars we need to avoid syntax errors
     DOMAIN=$(grep '^DOMAIN=' {{ STACKS_PATH }}/cloud/.env | cut -d'=' -f2-)
     ACME_EMAIL=$(grep '^ACME_EMAIL=' {{ STACKS_PATH }}/cloud/.env | cut -d'=' -f2-)
@@ -92,11 +93,12 @@
     envsubst < {{ STACKS_PATH }}/cloud/traefik/traefik.yml.template > {{ STACKS_PATH }}/cloud/traefik/traefik.yml
   args:
     executable: /bin/bash
+  changed_when: true  # always regenerates the file
   when: stack_name == 'cloud'
 
 - name: Process Traefik dynamic config with envsubst
   ansible.builtin.shell: |
-    set -e
+    set -eo pipefail
     # Source env file and extract just the vars we need to avoid syntax errors
     DOMAIN=$(grep '^DOMAIN=' {{ STACKS_PATH }}/cloud/.env | cut -d'=' -f2-)
     RPI_HOME_IP=$(grep '^RPI_HOME_IP=' {{ STACKS_PATH }}/cloud/.env | cut -d'=' -f2-)
@@ -104,9 +106,10 @@
     envsubst < {{ STACKS_PATH }}/cloud/traefik/config/dynamic.yml.template > {{ STACKS_PATH }}/cloud/traefik/config/dynamic.yml
   args:
     executable: /bin/bash
+  changed_when: true  # always regenerates the file
   when: stack_name == 'cloud'
 
-- name: Deploy {{ stack_name }} stack from compose file
+- name: Deploy the stack from its compose file
   community.docker.docker_compose_v2:
     project_src: '{{ STACKS_PATH }}/{{ stack_name }}'
     files:
@@ -125,3 +128,10 @@
   ansible.builtin.debug:
     var: compose_output
     verbosity: 1
+
+- name: Create or repair application databases in Postgres (idempotent; fails on an empty password)
+  ansible.builtin.command: '{{ STACKS_PATH }}/scripts/db_bootstrap.sh'
+  environment:
+    STACKS_PATH: '{{ STACKS_PATH }}'
+  changed_when: false
+  when: stack_name == 'base'

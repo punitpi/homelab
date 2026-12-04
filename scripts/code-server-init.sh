@@ -1,4 +1,5 @@
 #!/usr/bin/with-contenv bash
+# shellcheck shell=bash
 # VS Code Server initialization script
 # This script ensures the correct password is set on container startup
 
@@ -8,7 +9,7 @@ CONFIG_FILE="/config/.config/code-server/config.yaml"
 
 # Wait for config file to exist (code-server creates it on first run)
 echo "[code-server-init] Waiting for config file to be generated..."
-for i in {1..30}; do
+for _ in {1..30}; do
     if [ -f "$CONFIG_FILE" ]; then
         echo "[code-server-init] Config file found"
         break

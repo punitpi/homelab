@@ -44,6 +44,16 @@ The stack every Raspberry Pi node runs: reverse proxy, database and cache.
 **Apps stack**:
 The stack of user-facing apps, run only on the active node.
 
+## Hardware
+
+**Fan profile**:
+A node's declared fan behaviour: control mode, the GPIO pin driving the fan, and its cooling steps. Held per node in the inventory.
+_Avoid_: fan config, fan curve (the curve is the cooling steps)
+
+**Cooling step**:
+One temperature threshold with the fan speed to run at once it is reached, and a hysteresis so the fan does not flap around it. A profile has up to four.
+_Avoid_: fan level, trip point
+
 ## Backups
 
 **Backup set**:
@@ -56,6 +66,22 @@ A backup set that also includes media files. It is kept apart from the normal ba
 **Retention**:
 The rule deciding which backup sets are kept and which are deleted.
 _Avoid_: rotation, cleanup, pruning policy
+
+**Status record**:
+The small JSON file (`backup-status.json`) a completed backup run stores inside its backup set; a set without one never completed. The local copy, `last-backup.json`, describes the latest run on a node.
+_Avoid_: manifest, log
+
+**Protected set**:
+A backup set marked `.protected`, so retention never deletes it. A restore protects the set it restored from.
+_Avoid_: pinned backup, keeper
+
+**Baseline**:
+The first backup after a restore or rebuild, tagged in its status record as the start of a new history.
+_Avoid_: first backup, reset backup
+
+**Restore drill**:
+A restore of a node's newest complete backup set into a scratch location, to check it is usable, without touching live data.
+_Avoid_: restore test (the manual variant that restores to `/tmp` for inspection)
 
 **Restore**:
 Bringing a node's data back from a backup set onto a node, which may be a different node from the one that made it.

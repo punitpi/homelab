@@ -93,8 +93,11 @@ ssh homelab@merry "docker ps"
 make backup-now HOST=rpi-home
 
 # Verify backup worked
-make restore-test HOST=rpi-friend  # Non-destructive test
+make backup-preflight HOST=rpi-home   # newest backup per node and its age
+make restore-test HOST=rpi-friend     # Non-destructive test
 ```
+
+**A node died?** Follow the runbook: [docs/DISASTER-RECOVERY.md](docs/DISASTER-RECOVERY.md).
 
 ## Common Issues 🔧
 
@@ -119,12 +122,13 @@ When you move to Austria:
 
 1. **Pack rpi-home**: Your apps keep running on rpi-friend automatically
 2. **Ship to Austria**: Set up rpi-home with same config
-3. **Restore data**: `make restore-latest HOST=rpi-home`
+3. **Restore data** (follow the rebuild runbook, [docs/DISASTER-RECOVERY.md](docs/DISASTER-RECOVERY.md)): `make restore-latest HOST=rpi-home`, then `make deploy-base` and `make deploy-apps target=rpi-home`
 4. **Promote**: `make failover` to switch back
 
 ## Support 📚
 
 - **Full setup guide**: [docs/SETUP.md](docs/SETUP.md)
+- **A node died (rebuild runbook)**: [docs/DISASTER-RECOVERY.md](docs/DISASTER-RECOVERY.md)
 - **Operations and failover**: [docs/OPERATIONS.md](docs/OPERATIONS.md)
 - **Troubleshooting**: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 - **Everything else**: [README.md](README.md#documentation)

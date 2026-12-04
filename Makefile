@@ -6,7 +6,10 @@ all: help
 # Variables
 ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 
-.PHONY: help validate deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
+# Node resolution (inventory node name or the active node -> SSH address). Recipes never parse the inventory themselves.
+RESOLVE=./scripts/resolve_node.sh
+
+.PHONY: help validate test check install-hooks deploy-fan-control check-fan db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
 
 help:
 	@echo "Homelab Management Commands"
@@ -15,6 +18,11 @@ help:
 	@echo ""
 	@echo "Validation & Testing:"
 	@echo "  make validate                 - Validate homelab setup"
+	@echo "  make test                     - Run the shell tests (backup/restore against a local remote; needs rclone only)"
+	@echo "  make check                    - Run every guardrail check (shellcheck, ansible-lint, validate in CI mode, tests)"
+	@echo "  make install-hooks            - Run those checks before every commit"
+	@echo "  make deploy-fan-control target=<node> [CHECK=1] - Configure the fan (CHECK=1 shows the change only; reboot needed to apply)"
+	@echo "  make check-fan                - Read-only fan, temperature and throttling check on every Pi node"
 	@echo "  make check-health             - Check service health on all nodes"
 	@echo ""
 	@echo "Deployment:"
@@ -22,6 +30,9 @@ help:
 	@echo "  make deploy-apps              - Deploy applications to specific RPi node"
 	@echo "  make deploy-cloud             - Deploy cloud proxy (Authentik, Uptime Kuma) to cloud-node"
 	@echo "  make deploy-backup-automation - Deploy automated backup cron jobs to all nodes"
+	@echo "  make db-bootstrap HOST=<node> - Create or repair app DB roles and databases (Paperless)"
+	@echo "  make backup-preflight HOST=<node> [NODE=<node>] [MAX_AGE_HOURS=26] - Check the backup remote (read-only)"
+	@echo "  make restore-drill HOST=<node> [NODE=<node>] - Restore the newest backup to scratch, check it, clean up (monthly)"
 	@echo "  make deploy-rclone-mount      - Deploy rclone cloud storage mounts"
 	@echo "  make deploy-all               - Deploy everything (base + mounts + apps + backups)"
 	@echo ""
@@ -35,7 +46,7 @@ help:
 	@echo "  make backup-log               - Show last 50 lines of backup log"
 	@echo "  make backup-status            - Check if backup is currently running"
 	@echo "  make backup-all               - Run backup on all nodes"
-	@echo "  make restore-latest           - Restore backup (DESTRUCTIVE - use FROM= for cross-node)"
+	@echo "  make restore-latest           - Restore app data and DB dumps (DESTRUCTIVE; stack files are not touched; FROM= for cross-node)"
 	@echo "  make restore-test             - Test restore to temp (use FROM= for cross-node)"
 	@echo ""
 	@echo "High Availability:"
@@ -85,6 +96,16 @@ validate:
 	@echo "Running homelab setup validation..."
 	./scripts/validate_setup.sh
 
+test:
+	@bash tests/run.sh
+
+check:
+	@./scripts/ci_checks.sh
+
+install-hooks:
+	git config core.hooksPath .githooks
+	@echo "Pre-commit hook enabled: commits now run scripts/ci_checks.sh (bypass once with git commit --no-verify)"
+
 # --- Deployment Targets ---
 
 deploy-base:
@@ -104,42 +125,43 @@ deploy-cloud:
 	@echo "Note: Cloud proxy is optional. Traefik runs on RPi for Tailscale-only HTTPS."
 	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "cloud" --limit cloud_nodes --ask-vault-pass
 
+db-bootstrap:
+	@if [ -z "$(HOST)" ]; then \
+		echo "ERROR: Must specify HOST, e.g., 'make db-bootstrap HOST=rpi-home'"; \
+		exit 1; \
+	fi
+	@echo "Creating or repairing application databases on $(HOST)..."
+	@ansible $(HOST) -i inventory/hosts.ini -b -m command -a "/opt/stacks/scripts/db_bootstrap.sh" --ask-vault-pass
+
+deploy-fan-control:
+	@TARGET=$$($(RESOLVE) --name "$(target)") || { echo "Usage: make deploy-fan-control target=rpi-home [CHECK=1]"; exit 1; }; \
+	echo "Fan control on $$TARGET (a node with no fan_profile is left untouched; this never reboots)..."; \
+	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "fan-control" --limit $$TARGET $(if $(CHECK),--check --diff) --ask-vault-pass
+
+check-fan:
+	@for host in $$($(RESOLVE) --group rpi_nodes); do \
+		echo "=== $$host ==="; \
+		ssh -o ConnectTimeout=5 -o BatchMode=yes homelab@$$host 'bash -s' < scripts/check_fan.sh 2>&1 || echo "  UNREACHABLE: could not run the fan check on $$host"; \
+		echo ""; \
+	done
+
 deploy-backup-automation:
 	@echo "Deploying backup automation to all nodes..."
 	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "backup-automation" --ask-vault-pass
 
 deploy-rclone-mount:
-	@if [ -z "$(target)" ]; then \
-		if [ -f .active-node ]; then \
-			TARGET=$$(cat .active-node | tr -d '[:space:]'); \
-		else \
-			echo "ERROR: Must specify target host or have .active-node file"; \
-			echo "Usage: make deploy-rclone-mount target=rpi-home"; \
-			exit 1; \
-		fi; \
-	else \
-		TARGET="$(target)"; \
-	fi; \
+	@TARGET=$$($(RESOLVE) --name "$(target)") || { echo "Usage: make deploy-rclone-mount target=rpi-home"; exit 1; }; \
 	echo "Deploying rclone mounts to $$TARGET..."; \
 	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "rclone-mount" --limit $$TARGET --ask-vault-pass
 
 deploy-all:
-	@if [ -z "$(target)" ]; then \
-		if [ -f .active-node ]; then \
-			TARGET=$$(cat .active-node | tr -d '[:space:]'); \
-		else \
-			echo "ERROR: Must specify target host or have .active-node file"; \
-			echo "Usage: make deploy-all target=rpi-home"; \
-			exit 1; \
-		fi; \
-	else \
-		TARGET="$(target)"; \
-	fi; \
+	@TARGET=$$($(RESOLVE) --name "$(target)") || { echo "Usage: make deploy-all target=rpi-home"; exit 1; }; \
 	echo "Full deployment to $$TARGET: base + rclone mounts + apps + backups..."; \
 	make deploy-base && \
 	make deploy-rclone-mount && \
 	make deploy-apps target=$$TARGET && \
-	make deploy-backup-automation; \
+	make deploy-backup-automation && \
+	make deploy-fan-control target=$$TARGET; \
 	echo "Full deployment complete"; \
 	echo ""; \
 	echo "To enable optional cloud proxy: make deploy-cloud"
@@ -162,6 +184,22 @@ backup-all:
 	@ansible all -i inventory/hosts.ini -m shell -a "sudo /opt/backups/backup_now.sh" --ask-vault-pass
 	@echo "Backup complete on all nodes"
 
+backup-preflight:
+	@if [ -z "$(HOST)" ]; then \
+		echo "ERROR: Must specify HOST (the node to run on), e.g., 'make backup-preflight HOST=rpi-home'"; \
+		exit 1; \
+	fi
+	@ANSIBLE_HOST=$$($(RESOLVE) "$(HOST)") || exit 1; \
+	ssh homelab@$$ANSIBLE_HOST "/opt/backups/backup_preflight.sh $(NODE) $(if $(MAX_AGE_HOURS),--max-age-hours $(MAX_AGE_HOURS))"
+
+restore-drill:
+	@if [ -z "$(HOST)" ]; then \
+		echo "ERROR: Must specify HOST (the node to run on), e.g., 'make restore-drill HOST=rpi-friend NODE=rpi-home'"; \
+		exit 1; \
+	fi
+	@ANSIBLE_HOST=$$($(RESOLVE) "$(HOST)") || exit 1; \
+	ssh -t homelab@$$ANSIBLE_HOST "sudo /opt/backups/restore_drill.sh $(NODE)"
+
 restore-latest:
 	@if [ -z "$(HOST)" ]; then \
 		echo "ERROR: Must specify HOST, e.g., 'make restore-latest HOST=rpi-friend'"; \
@@ -173,11 +211,7 @@ restore-latest:
 		echo "WARNING: This will overwrite data on $(HOST)!"; \
 	fi
 	@read -p "Type 'yes' to confirm: " confirm && [ "$$confirm" = "yes" ] || (echo "Cancelled" && exit 1)
-	@ANSIBLE_HOST=$$(grep "^$(HOST)" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
-	if [ -z "$$ANSIBLE_HOST" ]; then \
-		echo "ERROR: Could not resolve host $(HOST) in inventory/hosts.ini"; \
-		exit 1; \
-	fi; \
+	@ANSIBLE_HOST=$$($(RESOLVE) "$(HOST)") || exit 1; \
 	if [ -n "$(FROM)" ]; then \
 		echo "Restoring $(FROM)'s backup to $(HOST)..."; \
 		ssh -t homelab@$$ANSIBLE_HOST "sudo /opt/backups/restore_latest.sh $(FROM)"; \
@@ -191,11 +225,7 @@ restore-test:
 		echo "ERROR: Must specify HOST, e.g., 'make restore-test HOST=rpi-friend'"; \
 		exit 1; \
 	fi
-	@ANSIBLE_HOST=$$(grep "^$(HOST)" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
-	if [ -z "$$ANSIBLE_HOST" ]; then \
-		echo "ERROR: Could not resolve host $(HOST) in inventory/hosts.ini"; \
-		exit 1; \
-	fi; \
+	@ANSIBLE_HOST=$$($(RESOLVE) "$(HOST)") || exit 1; \
 	if [ -n "$(FROM)" ]; then \
 		echo "Running non-destructive test restore on $(HOST) from $(FROM)'s backup..."; \
 		ssh -t homelab@$$ANSIBLE_HOST "sudo /opt/backups/restore_latest.sh $(FROM) --test"; \
@@ -210,11 +240,7 @@ watch-backup:
 		exit 1; \
 	fi
 	@echo "Watching backup log on $(HOST)... (Ctrl+C to exit)"
-	@ANSIBLE_HOST=$$(grep "^$(HOST)" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
-	if [ -z "$$ANSIBLE_HOST" ]; then \
-		echo "ERROR: Could not resolve host $(HOST) in inventory/hosts.ini"; \
-		exit 1; \
-	fi; \
+	@ANSIBLE_HOST=$$($(RESOLVE) "$(HOST)") || exit 1; \
 	ssh homelab@$$ANSIBLE_HOST "tail -f /var/log/backup.log"
 
 backup-status:
@@ -223,7 +249,7 @@ backup-status:
 		exit 1; \
 	fi
 	@echo "Checking backup status on $(HOST)..."
-	@ansible $(HOST) -i inventory/hosts.ini -m shell -a "systemctl status homelab-backup-manual 2>/dev/null || pgrep -fa backup_now.sh || echo 'No backup currently running'" --ask-vault-pass
+	@ansible $(HOST) -i inventory/hosts.ini -m shell -a "systemctl status homelab-backup-manual 2>/dev/null || pgrep -fa '[b]ackup_now.sh' || echo 'No backup currently running'" --ask-vault-pass
 
 backup-log:
 	@if [ -z "$(HOST)" ]; then \
@@ -241,7 +267,7 @@ failover:
 		echo "Creating default with rpi-home as active..."; \
 		echo "rpi-home" > .active-node; \
 	fi
-	@ACTIVE=$$(cat .active-node | tr -d '[:space:]'); \
+	@ACTIVE=$$($(RESOLVE) --name) || exit 1; \
 	if [ "$$ACTIVE" = "rpi-home" ]; then \
 		TARGET="rpi-friend"; \
 	elif [ "$$ACTIVE" = "rpi-friend" ]; then \
@@ -266,7 +292,7 @@ failover:
 	echo ""; \
 	if [ "$(SKIP_RESTORE)" != "true" ]; then \
 		echo "Step 1: Restoring $$ACTIVE's latest backup to $$TARGET..."; \
-		ANSIBLE_HOST=$$(grep "^$$TARGET" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
+		ANSIBLE_HOST=$$($(RESOLVE) "$$TARGET") || exit 1; \
 		ssh -t homelab@$$ANSIBLE_HOST "sudo /opt/backups/restore_latest.sh $$ACTIVE"; \
 		echo ""; \
 	else \
@@ -287,7 +313,7 @@ failover:
 	echo ""; \
 	if [ "$(STOP_OLD_ACTIVE)" != "false" ]; then \
 		echo "Step 6: Stopping services on old active ($$ACTIVE)..."; \
-		ANSIBLE_HOST=$$(grep "^$$ACTIVE" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
+		ANSIBLE_HOST=$$($(RESOLVE) "$$ACTIVE" 2>/dev/null || true); \
 		(ssh homelab@$$ANSIBLE_HOST "cd /opt/stacks/apps && docker compose down && cd /opt/stacks/base && docker compose down" && \
 		echo "Services stopped on $$ACTIVE") || \
 		echo "WARNING: Could not reach $$ACTIVE to stop services (node may be down)"; \
@@ -308,22 +334,15 @@ failover:
 check-health:
 	@echo "Checking health of all services..."
 	@echo ""
-	@for host in $$(grep -E "^rpi-" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); do \
+	@for host in $$($(RESOLVE) --group rpi_nodes); do \
 		echo "=== $$host ==="; \
 		ssh -o ConnectTimeout=5 homelab@$$host "docker ps --format 'table {{.Names}}\t{{.Status}}'" 2>/dev/null || echo "  Could not connect"; \
 		echo ""; \
 	done
 
 check-urls:
-	@if [ -z "$(HOST)" ]; then \
-		if [ -f .active-node ]; then \
-			HOST=$$(cat .active-node | tr -d '[:space:]'); \
-		else \
-			echo "ERROR: Must specify HOST or have .active-node file"; \
-			exit 1; \
-		fi; \
-	fi; \
-	ANSIBLE_HOST=$$(grep "^$$HOST" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
+	@HOST=$$($(RESOLVE) --name "$(HOST)") || exit 1; \
+	ANSIBLE_HOST=$$($(RESOLVE) "$$HOST") || exit 1; \
 	echo "Checking service URLs on $$HOST ($$ANSIBLE_HOST)..."; \
 	echo ""; \
 	ssh homelab@$$ANSIBLE_HOST 'bash -s' < scripts/check_urls.sh
@@ -471,41 +490,23 @@ update-images:
 # --- Authentik SSO Targets ---
 
 authentik-logs:
-	@if [ -z "$(HOST)" ]; then \
-		if [ -f .active-node ]; then \
-			HOST=$$(cat .active-node | tr -d '[:space:]'); \
-		else \
-			HOST="rpi-home"; \
-		fi; \
-	fi; \
+	@HOST=$$($(RESOLVE) --name "$(HOST)" 2>/dev/null || echo rpi-home); \
 	echo "Viewing Authentik logs on $$HOST..."; \
-	ANSIBLE_HOST=$$(grep "^$$HOST" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
+	ANSIBLE_HOST=$$($(RESOLVE) "$$HOST") || exit 1; \
 	ssh homelab@$$ANSIBLE_HOST "docker logs authentik --tail=100 -f"
 
 authentik-status:
-	@if [ -z "$(HOST)" ]; then \
-		if [ -f .active-node ]; then \
-			HOST=$$(cat .active-node | tr -d '[:space:]'); \
-		else \
-			HOST="rpi-home"; \
-		fi; \
-	fi; \
+	@HOST=$$($(RESOLVE) --name "$(HOST)" 2>/dev/null || echo rpi-home); \
 	echo "Checking Authentik status on $$HOST..."; \
-	ANSIBLE_HOST=$$(grep "^$$HOST" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
+	ANSIBLE_HOST=$$($(RESOLVE) "$$HOST") || exit 1; \
 	echo ""; \
 	echo "=== Authentik Containers ==="; \
 	ssh homelab@$$ANSIBLE_HOST "docker ps --filter 'name=authentik' --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'"
 
 authentik-restart:
-	@if [ -z "$(HOST)" ]; then \
-		if [ -f .active-node ]; then \
-			HOST=$$(cat .active-node | tr -d '[:space:]'); \
-		else \
-			HOST="rpi-home"; \
-		fi; \
-	fi; \
+	@HOST=$$($(RESOLVE) --name "$(HOST)" 2>/dev/null || echo rpi-home); \
 	echo "Restarting Authentik services on $$HOST..."; \
-	ANSIBLE_HOST=$$(grep "^$$HOST" inventory/hosts.ini | awk '{print $$2}' | cut -d'=' -f2); \
+	ANSIBLE_HOST=$$($(RESOLVE) "$$HOST") || exit 1; \
 	ssh homelab@$$ANSIBLE_HOST "docker restart authentik authentik-worker authentik-db authentik-redis"; \
 	echo "Authentik services restarted"
 
