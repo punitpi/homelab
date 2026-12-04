@@ -1,0 +1,11 @@
+---
+# Where the Pi boot configuration lives. Raspberry Pi OS and Ubuntu both use
+# /boot/firmware/config.txt on current releases; /boot/config.txt is the older location.
+# The first one that exists is used. (Unverified on both nodes: see docs/OPERATIONS.md, "Fan control".)
+fan_config_candidates:
+  - /boot/firmware/config.txt
+  - /boot/config.txt
+
+# The per-node fan profile is `fan_profile`, set in inventory/host_vars/<node name>.yml. It is
+# deliberately not defined here: a node with no profile is left untouched. Format and an
+# example: scripts/fan_overlay.py and docs/OPERATIONS.md.

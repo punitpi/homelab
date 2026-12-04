@@ -1,0 +1,81 @@
+---
+# Temperature-controlled fan via a device-tree overlay in the Pi boot configuration.
+# Manages exactly one delimited block in the boot file and nothing else, never reboots, and does
+# nothing on a node with no `fan_profile` (except removing a block this role added earlier).
+
+- name: Find the boot configuration file
+  ansible.builtin.stat:
+    path: '{{ item }}'
+  loop: '{{ fan_config_candidates }}'
+  register: fan_config_stat
+
+- name: Remember which boot configuration file exists
+  ansible.builtin.set_fact:
+    fan_config_path: "{{ (fan_config_stat.results | selectattr('stat.exists') | map(attribute='item') | list | first) | default('') }}"
+
+- name: Remove the fan block when no fan profile is declared
+  ansible.builtin.blockinfile:
+    path: '{{ fan_config_path }}'
+    marker: '# {mark} ANSIBLE MANAGED BLOCK: fan-control'
+    state: absent
+  when:
+    - fan_profile is not defined
+    - fan_config_path != ''
+
+- name: Configure the fan
+  when: fan_profile is defined
+  block:
+    - name: Refuse to continue without a boot configuration file
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: no boot configuration file found (looked at
+          {{ fan_config_candidates | join(', ') }}). Cannot configure the fan.
+      when: fan_config_path == ''
+
+    - name: List the overlays this node ships
+      ansible.builtin.find:
+        paths: '{{ fan_config_path | dirname }}/overlays'
+        patterns: '*.dtbo'
+      register: fan_overlay_files
+
+    - name: Build the overlay line from the fan profile
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -I
+          - '{{ role_path }}/../../../scripts/fan_overlay.py'
+          - --node
+          - '{{ inventory_hostname }}'
+          - --available
+          - "{{ fan_overlay_files.files | map(attribute='path') | map('basename') | map('regex_replace', '[.]dtbo$', '') | join(',') }}"
+          - --profile
+          - '{{ fan_profile | to_json }}'
+      delegate_to: localhost
+      become: false
+      check_mode: false # pure computation: safe in check mode, and needed to show the diff
+      changed_when: false
+      failed_when: false
+      register: fan_generated
+
+    - name: Stop with the reason when the profile is not valid for this node
+      ansible.builtin.fail:
+        msg: '{{ fan_generated.stderr | default(fan_generated.msg) | trim }}'
+      when: fan_generated.rc | default(1) != 0
+
+    - name: Read the generated overlay
+      ansible.builtin.set_fact:
+        fan_result: '{{ fan_generated.stdout | from_json }}'
+
+    - name: Warn about pins with another default function
+      ansible.builtin.debug:
+        msg: '{{ inventory_hostname }}: {{ item }}'
+      loop: '{{ fan_result.warnings }}'
+
+    - name: Write the managed fan block
+      ansible.builtin.blockinfile:
+        path: '{{ fan_config_path }}'
+        marker: '# {mark} ANSIBLE MANAGED BLOCK: fan-control'
+        block: |
+          [all]
+          {{ fan_result.line }}
+      notify: Announce that a reboot is required

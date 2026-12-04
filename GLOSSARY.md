@@ -44,6 +44,16 @@ The stack every Raspberry Pi node runs: reverse proxy, database and cache.
 **Apps stack**:
 The stack of user-facing apps, run only on the active node.
 
+## Hardware
+
+**Fan profile**:
+A node's declared fan behaviour: control mode, the GPIO pin driving the fan, and its cooling steps. Held per node in the inventory.
+_Avoid_: fan config, fan curve (the curve is the cooling steps)
+
+**Cooling step**:
+One temperature threshold with the fan speed to run at once it is reached, and a hysteresis so the fan does not flap around it. A profile has up to four.
+_Avoid_: fan level, trip point
+
 ## Backups
 
 **Backup set**:

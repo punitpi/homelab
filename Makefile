@@ -9,7 +9,7 @@ ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 # Node resolution (inventory node name or the active node -> SSH address). Recipes never parse the inventory themselves.
 RESOLVE=./scripts/resolve_node.sh
 
-.PHONY: help validate test check install-hooks db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
+.PHONY: help validate test check install-hooks deploy-fan-control check-fan db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
 
 help:
 	@echo "Homelab Management Commands"
@@ -21,6 +21,8 @@ help:
 	@echo "  make test                     - Run the shell tests (backup/restore against a local remote; needs rclone only)"
 	@echo "  make check                    - Run every guardrail check (shellcheck, ansible-lint, validate in CI mode, tests)"
 	@echo "  make install-hooks            - Run those checks before every commit"
+	@echo "  make deploy-fan-control target=<node> [CHECK=1] - Configure the fan (CHECK=1 shows the change only; reboot needed to apply)"
+	@echo "  make check-fan                - Read-only fan, temperature and throttling check on every Pi node"
 	@echo "  make check-health             - Check service health on all nodes"
 	@echo ""
 	@echo "Deployment:"
@@ -131,6 +133,18 @@ db-bootstrap:
 	@echo "Creating or repairing application databases on $(HOST)..."
 	@ansible $(HOST) -i inventory/hosts.ini -b -m command -a "/opt/stacks/scripts/db_bootstrap.sh" --ask-vault-pass
 
+deploy-fan-control:
+	@TARGET=$$($(RESOLVE) --name "$(target)") || { echo "Usage: make deploy-fan-control target=rpi-home [CHECK=1]"; exit 1; }; \
+	echo "Fan control on $$TARGET (a node with no fan_profile is left untouched; this never reboots)..."; \
+	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "fan-control" --limit $$TARGET $(if $(CHECK),--check --diff) --ask-vault-pass
+
+check-fan:
+	@for host in $$($(RESOLVE) --group rpi_nodes); do \
+		echo "=== $$host ==="; \
+		ssh -o ConnectTimeout=5 -o BatchMode=yes homelab@$$host 'bash -s' < scripts/check_fan.sh 2>&1 || echo "  UNREACHABLE: could not run the fan check on $$host"; \
+		echo ""; \
+	done
+
 deploy-backup-automation:
 	@echo "Deploying backup automation to all nodes..."
 	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "backup-automation" --ask-vault-pass
@@ -146,7 +160,8 @@ deploy-all:
 	make deploy-base && \
 	make deploy-rclone-mount && \
 	make deploy-apps target=$$TARGET && \
-	make deploy-backup-automation; \
+	make deploy-backup-automation && \
+	make deploy-fan-control target=$$TARGET; \
 	echo "Full deployment complete"; \
 	echo ""; \
 	echo "To enable optional cloud proxy: make deploy-cloud"

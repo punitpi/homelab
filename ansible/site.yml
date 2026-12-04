@@ -55,3 +55,10 @@
   tags: [rclone-mount]
   roles:
     - role: rclone-mount
+
+- name: Configure Fan Control
+  hosts: rpi_nodes
+  become: true
+  tags: [fan-control]
+  roles:
+    - role: fan-control

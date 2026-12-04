@@ -324,6 +324,53 @@ sudo nano /opt/backups/backup_now.sh
 
 ---
 
+## Fan Control
+
+Both nodes are Raspberry Pi 4 boards, which have no fan header: a fan is wired to a GPIO pin and switched in software. The `fan-control` role writes one managed block into the node's boot configuration (`/boot/firmware/config.txt`) from a per-node **fan profile**. A node with no profile is left untouched, and the role never reboots a node (`merry` runs the apps), so a change only takes effect when you reboot.
+
+### Declare a profile
+
+In `inventory/host_vars/<node name>.yml` (for example `rpi-home.yml`):
+
+```yaml
+fan_profile:
+  mode: speed          # speed (PWM) or onoff
+  gpio_pin: 18         # BCM GPIO number driving the transistor or MOSFET
+  steps:               # optional, up to four; these are the defaults for speed mode
+    - { temp: 50000, hyst: 5000, speed: 90 }    # temp and hyst in millidegrees C
+    - { temp: 60000, hyst: 5000, speed: 150 }
+    - { temp: 70000, hyst: 5000, speed: 255 }
+```
+
+Rules (checked at deploy time, failing with the node name and reason): thresholds strictly increasing; each hysteresis smaller than the gap to the previous threshold; speed 0 to 255; `onoff` takes exactly one step. With only `mode` and `gpio_pin` the default curve above is used. The overlay is chosen from what the node ships: `pwm-fan` (hardware PWM, GPIO 12, 13, 18 or 19 only) when present and the pin allows it, else `pwm-gpio-fan` (software PWM, any pin), and `gpio-fan` for `onoff`. Raspberry Pi OS (`merry`) has all three; Ubuntu (`ub-friend-blue`) has no `pwm-fan`, so a speed profile there uses software PWM. Removing a profile removes the block the role added. Pins with another default function (audio on 12, 13, 18 and 19, I2C, SPI, serial) deploy with a warning.
+
+```bash
+make deploy-fan-control target=rpi-home CHECK=1   # show the exact change, change nothing
+make deploy-fan-control target=rpi-home           # apply; prints REBOOT REQUIRED if anything changed
+# then reboot when it suits you, and:
+make check-fan                                    # read-only: overlay configured and loaded, temperature, throttling
+```
+
+`make check-fan` flags `PENDING REBOOT` (configured but not loaded), `NO FAN ACTIVITY` (at or above the first threshold while the fan reports no cooling: dead fan or wiring) and reports an unreachable node without failing the run. The throttling flag needs `vcgencmd` as root, so it shows as unavailable when run as `homelab`.
+
+### Wiring a 3-pin fan
+
+A 3-pin fan (supply, ground, tach) has no PWM input, so its speed is changed by switching its supply through a transistor or MOSFET driven from the GPIO pin:
+
+1. Fan supply (red) to the supply rail, **not** through the GPIO.
+2. Fan ground (black) to the **drain** of an N-channel logic-level MOSFET (or the collector of an NPN transistor); the source (emitter) goes to ground.
+3. GPIO pin to the gate (base) through a resistor, about 220 ohm to 1 kohm for a MOSFET or 1 kohm for a transistor, with a 10 kohm pull-down from gate to ground so the fan is off while the Pi boots.
+4. A flyback diode across the fan (cathode to supply) if it is a brushed or large fan.
+5. The tach wire (yellow) is not connected: none of the overlays read it.
+
+**Voltage:** a 5 V fan can take its supply from the Pi's 5 V pin (mind its current). A **12 V fan needs its own 12 V supply** and a MOSFET rated for it, with the grounds joined; never feed 12 V to the Pi or to a GPIO. The GPIO is 3.3 V, so use a logic-level MOSFET.
+
+**Verify once:** with the fan configured and the node rebooted, load the CPU (`stress-ng --cpu 4`, if installed, or a few busy loops) and watch `make check-fan` and the sound of the fan as the temperature crosses each threshold. Software PWM may make a fan hum or whine; use a hardware-PWM pin on `merry`, or a different fan.
+
+### Known unknowns (confirm on the first real deploy)
+
+The exact `pwm-fan` pin parameter (`fan_gpio_<pin>`), the PWM frequency of the overlays, whether both operating systems use `/boot/firmware/config.txt`, the thermal cooling-device names `check-fan` matches, and how a given fan behaves at low duty cycles are unverified. On `ub-friend-blue` the overlays directory holds a `.bak` copy of **every** overlay (350 files, not just the fan ones), which looks like a firmware package update's backup. The role ignores them and `check-fan` only counts them.
+
 ## Failover
 
 `make failover` makes the standby the active node. The active node is tracked locally in `.active-node` (`rpi-home` or `rpi-friend`); failover always switches to the other node, so running it again switches back.
