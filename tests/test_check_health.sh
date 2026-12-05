@@ -548,6 +548,23 @@ EOF
     assert_out_has "docker logs --tail 50 zigbee2mqtt" "the stopped container is named"
 }
 
+test_probe_labels_on_a_service_with_published_ports_are_flagged_and_change_nothing() {
+    setup_node
+    cat >> "${SB}/stacks/apps/compose.yml" <<'EOF'
+  bridged:
+    image: example/bridged
+    container_name: bridged
+    ports:
+      - "0.0.0.0:19998:80"
+    labels:
+      - "homelab.health.port=19997"
+EOF
+    set_container bridged running
+    run_check
+    assert_out_has "WARNING: apps/bridged: homelab.health.* labels are read only for network_mode: host" "the ignored label is called out"
+    assert_out_has ":19998" "the published port is still the probe"
+}
+
 test_list_prints_the_derived_services_without_probing_anything() {
     setup_node
     run_check --list
