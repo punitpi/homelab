@@ -117,6 +117,7 @@ MOSQUITTO_ZIGBEE2MQTT_PASSWORD=your-placeholder'
 
 # A line from Mosquitto's own test suite (plugins/password-file/test.pwfile at 2.1.4): the password
 # is "password", hashed by Mosquitto itself ($7$ = PBKDF2-SHA512, 1000 iterations). Renamed user.
+# shellcheck disable=SC2016 # the $ signs are the hash format's literal field separators
 UPSTREAM_LINE='homeassistant:$7$1000$h0tqVxBwkB9rKAXukTtffzdbBQtNy1q5FBTDwSW4hucfjpqunBbxW10NVnRk7Cfh0lQndnOv2+k4wJavgz1JNw==$02ujkUXlKkJGFzlQHNjUgXwG3XRB1mr3vs8NX5teGCJGbN4hdgSpHNHuj47j8r5SHXsO7GeHpmkpPNhLraVVcQ=='
 
 # verifies USER PASSWORD: true if the password file has USER with a $7$ hash of PASSWORD, checked
@@ -168,7 +169,7 @@ test_a_line_that_still_verifies_is_kept_and_other_users_are_removed() {
     new_node 'MOSQUITTO_HOMEASSISTANT_PASSWORD=password
 MOSQUITTO_ZIGBEE2MQTT_PASSWORD=z2m'
     mkdir -p "${APPDATA}/mosquitto/config"
-    printf '%s\nintruder:$7$1000$aaaa$bbbb\n' "${UPSTREAM_LINE}" > "${APPDATA}/mosquitto/config/passwd"
+    printf '%s\n%s\n' "${UPSTREAM_LINE}" "${UPSTREAM_LINE/homeassistant:/intruder:}" >"${APPDATA}/mosquitto/config/passwd"
     run_role rpi-home "${ENABLED}"
     assert_eq "${ROLE_RC}" 0 "role succeeds: $(tail -n 5 "${SB}/role.out")"
     assert_eq "$(grep '^homeassistant:' "${APPDATA}/mosquitto/config/passwd")" "${UPSTREAM_LINE}" "a hash Mosquitto wrote is recognised and kept byte for byte"
@@ -236,7 +237,7 @@ test_deploy_home_refuses_a_node_without_the_flag_before_any_other_task() {
     [[ ${rc} -ne 0 ]] || fail "deploy-home must refuse: $(tail -n 5 "${SB}/role.out")"
     grep -q "rpi-friend: the home stack is not enabled" "${SB}/role.out" || fail "names the node: $(tail -n 5 "${SB}/role.out")"
     assert_eq "$(grep '^TASK \[' "${SB}/role.out" | grep -vc 'Gathering Facts')" 1 "the gate is the only task that ran (fact gathering reads only)"
-    assert_no_path "${SB}/stacks" "no stack directory created"
+    assert_no_path "${SB}/stacks" "no stack directory or home compose file created (check-health would report the home stack missing there)"
     assert_eq "$(find "${APPDATA}" -mindepth 1 | wc -l | tr -d ' ')" 0 "nothing created in app data"
 }
 

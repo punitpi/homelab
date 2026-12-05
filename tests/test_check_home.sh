@@ -44,8 +44,7 @@ while True:
 ' > "${SB}/listener.port" &
     LISTENER_PID=$!
     trap 'kill "${LISTENER_PID}" 2> /dev/null; rm -rf "${SB}"' EXIT
-    local i
-    for i in $(seq 1 50); do
+    for _ in $(seq 1 50); do
         [[ -s "${SB}/listener.port" ]] && break
         sleep 0.1
     done
