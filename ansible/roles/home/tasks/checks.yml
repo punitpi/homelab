@@ -1,0 +1,43 @@
+---
+# Every refusal of the home role. Read-only: nothing here changes the node, so a refused run
+# changes nothing. Later services add their checks here, before tasks/main.yml makes any change.
+
+- name: Refuse on a node where the home stack is not enabled
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}: the home stack is not enabled on this node (home_stack_enabled is
+      not true in inventory/host_vars/{{ inventory_hostname }}.yml). Nothing was changed.
+  when: not (home_stack_enabled | bool)
+
+# Same source as the common role's secrets.env: the vault's dictionary, else the local file parsed
+# the way scripts/db_bootstrap.sh reads env files (KEY=value, last one wins, surrounding quotes
+# dropped). Values never reach the output.
+- name: Read the stack secrets
+  ansible.builtin.set_fact:
+    home_secrets: >-
+      {%- if vault_stack_secrets is defined -%}
+        {{ vault_stack_secrets }}
+      {%- else -%}
+        {%- set lines = lookup('ansible.builtin.file', home_local_secrets_file, errors='ignore') | default('', true)
+              | split('\n') | select('match', '^[A-Za-z_][A-Za-z0-9_]*=') | list -%}
+        {{ dict(lines | map('regex_replace', '=.*$', '')
+                | zip(lines | map('regex_replace', '^[^=]*=', '') | map('regex_replace', '\r$', '')
+                      | map('regex_replace', '^"(.*)"$', '\1') | map('regex_replace', "^'(.*)'$", '\1'))) }}
+      {%- endif -%}
+  no_log: true
+
+- name: Find missing, empty or placeholder secrets
+  ansible.builtin.set_fact:
+    home_bad_secrets: >-
+      {{ home_required_secrets | reject('in', home_secrets | dict2items
+         | selectattr('value', 'string') | rejectattr('value', 'equalto', '')
+         | rejectattr('value', 'match', 'your-') | map(attribute='key') | list) | list }}
+  no_log: true
+
+- name: Refuse missing, empty or placeholder secrets
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}: refusing to deploy the home stack without real values for
+      {{ home_bad_secrets | join(', ') }} (missing, empty or still the your-... placeholder). Set them
+      in vault_stack_secrets (inventory/group_vars/all.yml) or env/secrets.env. Nothing was changed.
+  when: home_bad_secrets | length > 0

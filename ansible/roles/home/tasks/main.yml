@@ -1,0 +1,6 @@
+---
+# The home stack's node-side files (the containers themselves are started by compose-deploy with
+# stack_name=home). Every check runs before the first change, as in the dns role.
+
+- name: Check before changing anything
+  ansible.builtin.import_tasks: checks.yml
