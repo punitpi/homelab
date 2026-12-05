@@ -107,6 +107,19 @@ test_the_example_secrets_file_declares_every_home_secret_as_a_refused_placeholde
     assert_refused rpi-home 'MOSQUITTO_HOMEASSISTANT_PASSWORD, MOSQUITTO_ZIGBEE2MQTT_PASSWORD'
 }
 
+test_vault_values_written_as_unsafe_like_the_docs_say_are_used_verbatim() {
+    new_node ''
+    cat > "${SB}/vault.yml" <<'EOF'
+vault_stack_secrets:
+  MOSQUITTO_HOMEASSISTANT_PASSWORD: !unsafe 'a{{b}}$c%d'
+  MOSQUITTO_ZIGBEE2MQTT_PASSWORD: !unsafe '{% raw %}z'
+EOF
+    run_role rpi-home "${ENABLED}" -e "@${SB}/vault.yml"
+    assert_eq "${ROLE_RC}" 0 "role succeeds: $(tail -n 5 "${SB}/role.out")"
+    verifies homeassistant 'a{{b}}$c%d' || fail "a template-like value is hashed as written"
+    verifies zigbee2mqtt '{% raw %}z' || fail "and so is the other"
+}
+
 test_the_vault_secrets_take_precedence_over_the_local_file() {
     new_node 'MOSQUITTO_HOMEASSISTANT_PASSWORD=your-placeholder
 MOSQUITTO_ZIGBEE2MQTT_PASSWORD=your-placeholder'
@@ -224,6 +237,8 @@ test_check_mode_changes_nothing() {
 # thing that happens, so no other role (compose-deploy, or common writing env files) gets to run.
 test_deploy_home_refuses_a_node_without_the_flag_before_any_other_task() {
     if ANSIBLE_HOME="${SB}/ansible-home" ansible-doc -t module community.docker.docker_compose_v2 2>&1 | grep -q 'was not found'; then
+        # Same rule as scripts/ci_checks.sh: a missing tool is a SKIP locally and a failure in CI.
+        [[ -z "${CI:-}" ]] || fail "community.docker is not installed; CI must install ansible/requirements.yml"
         echo "    SKIP: community.docker is not installed (ansible-galaxy collection install -r ansible/requirements.yml); site.yml cannot load" >&2
         return 0
     fi
