@@ -46,7 +46,7 @@ make validate
 make deploy-base
 make deploy-apps target=rpi-home            # node needs APPS_ENABLED=true in its local.env
 make deploy-backup-automation
-make check-urls HOST=rpi-home
+make check-health HOST=rpi-home
 ```
 
 Every deploy prompts for the Ansible Vault password.
@@ -60,7 +60,7 @@ Run `make help` for the full list.
 | `make validate`                           | Check files, secrets, compose and playbook syntax  |
 | `make deploy-all`                         | Base, rclone mounts, apps, backup automation       |
 | `make deploy-base` / `make deploy-apps target=<node>` | Deploy one stack                       |
-| `make check-health` / `make check-urls HOST=<node>` | Base containers / app endpoints          |
+| `make check-health [HOST=<node>]`         | Every service in base and apps: container, port, Traefik route |
 | `make backup-now HOST=<node>`             | Run a backup now                                   |
 | `make restore-test HOST=<node>`           | Non-destructive restore into `/tmp` on the node    |
 | `make backup-preflight HOST=<node>`       | Is the backup remote readable, and how old is each node's newest backup |
@@ -79,6 +79,7 @@ Run `make help` for the full list.
 **Running it**
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): daily tasks, backups, failover, maintenance
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): common problems and fixes
+- [docs/HEALTH-CHECKS.md](docs/HEALTH-CHECKS.md): what `make check-health` checks, and why it is derived from the compose files
 - [docs/RCLONE-MOUNTS.md](docs/RCLONE-MOUNTS.md): cloud storage mounts for Audiobookshelf
 - [docs/TESTING.md](docs/TESTING.md): test scenarios and the `make test` harness; some manual scenarios predate the current apps
 

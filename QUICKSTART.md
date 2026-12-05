@@ -76,11 +76,8 @@ make deploy-backup-automation
 ### Check Services
 
 ```bash
-# Check base stack health
+# Base and apps health (add HOST=rpi-home for one node)
 make check-health
-
-# Check app service URLs
-make check-urls HOST=rpi-home
 
 # Or SSH directly (Tailscale MagicDNS hostname)
 ssh homelab@merry "docker ps"

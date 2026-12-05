@@ -192,8 +192,8 @@ Mounts cloud storage (audiobooks) at `/mnt/audiobooks` for Audiobookshelf. See [
 ### 6.1 Health
 
 ```bash
-make check-health                # base containers on all nodes
-make check-urls HOST=rpi-home    # every app endpoint, retrying while they start
+make check-health                  # base and apps on every node, retrying while they start
+make check-health HOST=rpi-home    # one node
 ```
 
 ### 6.2 Service URLs
