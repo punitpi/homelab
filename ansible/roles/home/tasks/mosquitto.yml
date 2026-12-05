@@ -1,0 +1,67 @@
+---
+# Mosquitto: configuration and password file under app data. The broker reaches no one but this
+# node: compose publishes its port on 127.0.0.1 only (stacks/home/compose.yml), and every client
+# must log in. Owned by the image's broker user, which reads them after dropping root.
+
+- name: Create Mosquitto's directories
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: directory
+    owner: '{{ home_mosquitto_uid }}'
+    group: '{{ home_mosquitto_gid }}'
+    mode: '0700'
+  loop:
+    - '{{ home_mosquitto_dir }}'
+    - '{{ home_mosquitto_dir }}/config'
+    - '{{ home_mosquitto_dir }}/data'
+
+- name: Write Mosquitto's configuration
+  ansible.builtin.copy:
+    dest: '{{ home_mosquitto_dir }}/config/mosquitto.conf'
+    owner: '{{ home_mosquitto_uid }}'
+    group: '{{ home_mosquitto_gid }}'
+    mode: '0600'
+    content: |
+      # Managed by Ansible (role home). Edits are overwritten.
+      # One listener on all of the container's addresses; compose publishes it on 127.0.0.1 only.
+      listener 1883
+      allow_anonymous false
+      password_file /mosquitto/config/passwd
+      persistence true
+      persistence_location /mosquitto/data/
+      log_dest stdout
+  notify: Restart Mosquitto
+
+- name: Read the current password file
+  ansible.builtin.slurp:
+    src: '{{ home_mosquitto_dir }}/config/passwd'
+  register: home_passwd_current
+  failed_when: false
+  no_log: true
+
+# Pure computation on the management machine; passwords go in on stdin, never on a command line.
+- name: Work out the password file (lines that still verify are kept)
+  ansible.builtin.command:
+    argv: [python3, -I, '{{ role_path }}/../../../scripts/mosquitto_passwd.py']
+    stdin: >-
+      {{ {'existing': (home_passwd_current.content | b64decode) if home_passwd_current.content is defined else '',
+          'users': home_mosquitto_users | map(attribute='name') | list,
+          'passwords': home_mosquitto_users | map(attribute='secret') | map('extract', home_secrets) | map('string') | list}
+         | to_json }}
+  delegate_to: localhost
+  become: false
+  check_mode: false # read only; needed to show what check mode would change
+  changed_when: false
+  register: home_passwd_new
+  no_log: true
+
+- name: Write the password file
+  ansible.builtin.copy:
+    dest: '{{ home_mosquitto_dir }}/config/passwd'
+    content: '{{ home_passwd_new.stdout }}'
+    owner: '{{ home_mosquitto_uid }}'
+    group: '{{ home_mosquitto_gid }}'
+    mode: '0600'
+  diff: false
+  no_log: true
+  notify: Restart Mosquitto

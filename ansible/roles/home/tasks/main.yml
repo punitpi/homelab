@@ -4,3 +4,6 @@
 
 - name: Check before changing anything
   ansible.builtin.import_tasks: checks.yml
+
+- name: Configure Mosquitto
+  ansible.builtin.import_tasks: mosquitto.yml

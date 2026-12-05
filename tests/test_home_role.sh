@@ -107,4 +107,108 @@ MOSQUITTO_ZIGBEE2MQTT_PASSWORD=your-placeholder'
     ! grep -q MOSQUITTO_HOMEASSISTANT_PASSWORD "${SB}/role.out" || fail "the vault's good value is used, not the file's placeholder"
 }
 
+# A line from Mosquitto's own test suite (plugins/password-file/test.pwfile at 2.1.4): the password
+# is "password", hashed by Mosquitto itself ($7$ = PBKDF2-SHA512, 1000 iterations). Renamed user.
+UPSTREAM_LINE='homeassistant:$7$1000$h0tqVxBwkB9rKAXukTtffzdbBQtNy1q5FBTDwSW4hucfjpqunBbxW10NVnRk7Cfh0lQndnOv2+k4wJavgz1JNw==$02ujkUXlKkJGFzlQHNjUgXwG3XRB1mr3vs8NX5teGCJGbN4hdgSpHNHuj47j8r5SHXsO7GeHpmkpPNhLraVVcQ=='
+
+# verifies USER PASSWORD: true if the password file has USER with a $7$ hash of PASSWORD, checked
+# the way Mosquitto's libcommon/password_common.c does (PBKDF2-HMAC-SHA512, base64 salt and hash).
+verifies() {
+    python3 -I - "${APPDATA}/mosquitto/config/passwd" "$1" "$2" << 'EOF'
+import base64, hashlib, sys
+path, user, pw = sys.argv[1:4]
+for line in open(path):
+    name, _, enc = line.rstrip("\n").partition(":")
+    if name != user:
+        continue
+    _, kind, iters, salt, digest = enc.split("$")
+    ok = kind == "7" and hashlib.pbkdf2_hmac("sha512", pw.encode(), base64.b64decode(salt), int(iters), 64) == base64.b64decode(digest)
+    sys.exit(0 if ok else 1)
+sys.exit(1)
+EOF
+}
+
+test_an_enabled_node_gets_a_closed_mosquitto_configuration() {
+    new_node
+    run_role rpi-home "${ENABLED}"
+    assert_eq "${ROLE_RC}" 0 "role succeeds: $(tail -n 5 "${SB}/role.out")"
+    local conf="${APPDATA}/mosquitto/config/mosquitto.conf"
+    assert_file "${conf}" "the broker configuration is written"
+    grep -qx 'allow_anonymous false' "${conf}" || fail "anonymous access is off"
+    grep -qx 'password_file /mosquitto/config/passwd' "${conf}" || fail "the password file is used"
+    grep -qx 'listener 1883' "${conf}" || fail "one listener on 1883 (inside the container; compose publishes it on loopback)"
+    assert_eq "$(grep -c '^listener' "${conf}")" 1 "no other listener (the image's default dashboard listener is gone)"
+    grep -qx 'persistence true' "${conf}" || fail "persistence is on"
+    grep -qx 'persistence_location /mosquitto/data/' "${conf}" || fail "persisted in the data directory"
+    [[ -d "${APPDATA}/mosquitto/data" ]] || fail "the data directory exists"
+}
+
+test_the_password_file_holds_exactly_the_two_users_with_their_vault_passwords() {
+    new_node
+    run_role rpi-home "${ENABLED}"
+    assert_eq "${ROLE_RC}" 0 "role succeeds: $(tail -n 5 "${SB}/role.out")"
+    local pw="${APPDATA}/mosquitto/config/passwd"
+    assert_eq "$(cut -d: -f1 "${pw}" | tr '\n' ' ')" "homeassistant zigbee2mqtt " "exactly the two users"
+    verifies homeassistant ha-secret-1 || fail "Home Assistant's password verifies"
+    verifies zigbee2mqtt 'z2m secret:2' || fail "Zigbee2MQTT's password verifies (quotes dropped, colon kept)"
+    ! verifies zigbee2mqtt ha-secret-1 || fail "and a wrong one does not"
+    assert_eq "$(stat -f %Lp "${pw}" 2> /dev/null || stat -c %a "${pw}")" 600 "readable by the broker's user only"
+    ! grep -q "ha-secret-1" "${SB}/role.out" || fail "never prints a secret"
+}
+
+test_a_line_that_still_verifies_is_kept_and_other_users_are_removed() {
+    new_node 'MOSQUITTO_HOMEASSISTANT_PASSWORD=password
+MOSQUITTO_ZIGBEE2MQTT_PASSWORD=z2m'
+    mkdir -p "${APPDATA}/mosquitto/config"
+    printf '%s\nintruder:$7$1000$aaaa$bbbb\n' "${UPSTREAM_LINE}" > "${APPDATA}/mosquitto/config/passwd"
+    run_role rpi-home "${ENABLED}"
+    assert_eq "${ROLE_RC}" 0 "role succeeds: $(tail -n 5 "${SB}/role.out")"
+    assert_eq "$(grep '^homeassistant:' "${APPDATA}/mosquitto/config/passwd")" "${UPSTREAM_LINE}" "a hash Mosquitto wrote is recognised and kept byte for byte"
+    ! grep -q '^intruder:' "${APPDATA}/mosquitto/config/passwd" || fail "a user this repo does not declare is removed"
+    verifies zigbee2mqtt z2m || fail "the missing user is added"
+}
+
+test_a_second_run_reports_no_change_and_restarts_nothing() {
+    new_node
+    run_role rpi-home "${ENABLED}"
+    assert_eq "$(cat "${SB}/docker.log")" "restart mosquitto" "the first run restarts the broker once"
+    local before
+    before="$(tree_hash "${APPDATA}")"
+    run_role rpi-home "${ENABLED}"
+    assert_eq "${ROLE_RC}" 0 "second run succeeds: $(tail -n 5 "${SB}/role.out")"
+    assert_eq "$(changed_count)" 0 "second run reports no change"
+    assert_eq "$(tree_hash "${APPDATA}")" "${before}" "the password file is not rehashed"
+    assert_eq "$(docker_calls)" 1 "no second restart"
+}
+
+test_a_rotated_password_changes_only_that_user() {
+    new_node
+    run_role rpi-home "${ENABLED}"
+    local z2m_line
+    z2m_line="$(grep '^zigbee2mqtt:' "${APPDATA}/mosquitto/config/passwd")"
+    printf 'MOSQUITTO_HOMEASSISTANT_PASSWORD=rotated\nMOSQUITTO_ZIGBEE2MQTT_PASSWORD="z2m secret:2"\n' > "${SB}/secrets.env"
+    run_role rpi-home "${ENABLED}"
+    assert_eq "${ROLE_RC}" 0 "role succeeds"
+    verifies homeassistant rotated || fail "the new password verifies"
+    assert_eq "$(grep '^zigbee2mqtt:' "${APPDATA}/mosquitto/config/passwd")" "${z2m_line}" "the other user's line is untouched"
+    assert_eq "$(docker_calls)" 2 "the broker is restarted to load it"
+}
+
+test_check_mode_changes_nothing() {
+    new_node
+    run_role rpi-home "${ENABLED}" --check --diff
+    assert_eq "${ROLE_RC}" 0 "check mode succeeds: $(tail -n 5 "${SB}/role.out")"
+    assert_eq "$(find "${APPDATA}" -mindepth 1 | wc -l | tr -d ' ')" 0 "nothing created"
+    [[ "$(changed_count)" -gt 0 ]] || fail "check mode reports what would change"
+    grep -qF 'allow_anonymous false' "${SB}/role.out" || fail "the diff shows the configuration"
+    ! grep -q 'ha-secret-1' "${SB}/role.out" || fail "the diff never shows a secret"
+    assert_eq "$(docker_calls)" 0 "docker not called"
+    run_role rpi-home "${ENABLED}"
+    local before
+    before="$(tree_hash "${APPDATA}")"
+    run_role rpi-home "${ENABLED}" --check --diff
+    assert_eq "$(changed_count)" 0 "check mode after a real run reports no change"
+    assert_eq "$(tree_hash "${APPDATA}")" "${before}" "and touches nothing"
+}
+
 run_tests
