@@ -58,7 +58,7 @@ should write the canonical form; add a line to `CLAUDE.md` if you want that stat
 | Remote command | Form | Why |
 | --- | --- | --- |
 | `docker ps`, `docker ps -a`, the `--format 'table {{.Names}}\t{{.Status}}'` variants of both, `docker images`, `docker stats --no-stream`, `docker system df`, `docker volume ls`, `docker network ls`, `docker version` | exact | Listing. |
-| `docker logs *` | trailing ` *` | **The only wildcard.** Reading. App logs can contain secrets an app printed. |
+| `docker logs --tail <50\|100\|200> <container>` for the 13 containers in `stacks/base` and `stacks/apps` | exact | Reading. App logs can contain secrets an app printed. |
 | `rclone listremotes` | exact | Lists configured remote names only. |
 | `rclone lsd` and `rclone size` on `b2-crypt:rpi-homelab-backup/`; `lsd`, `lsf`, `size` on `.../rpi-home/` and `.../rpi-friend/` | exact | Fixed remote and path, no flags, no other backend. |
 | `df`, `df -h`, `free`, `free -h`, `free -m`, `uname -a`, `uptime`, `hostname`, `date` | exact | Status. |
@@ -67,9 +67,11 @@ should write the canonical form; add a line to `CLAUDE.md` if you want that stat
 | `tail -n N /var/log/backup.log` and `/var/log/auth.log`, N in 20, 50, 100, 200, 500 | exact | A fixed count and file, so no other path can be added. |
 | `cat /var/log/backup.log` | exact | Same. |
 
-Every allow rule is exact text except `docker logs *`, enforced by `tests/test_ssh_permissions.sh`.
-The consequence is that a different unit, count or flag prompts; extend the lists in
-`scripts/ssh_permissions.py` (`JOURNAL_UNITS`, `JOURNAL_COUNTS`, `TAIL_COUNTS`, `NODE_DIRS`).
+**No allow rule contains a wildcard**; every rule is exact text, enforced by
+`tests/test_ssh_permissions.sh`. The consequence is that a different unit, container, count or
+flag prompts; extend the lists in `scripts/ssh_permissions.py` (`CONTAINERS`, `LOG_COUNTS`,
+`JOURNAL_UNITS`, `JOURNAL_COUNTS`, `TAIL_COUNTS`, `NODE_DIRS`). New containers must be added when
+a compose file gains one.
 
 **Not auto-allowed on purpose** (each prompts): `docker inspect`, `curl`, `rclone ls/lsf/about/cat`
 and rclone with any flag, any `tail` or `cat` of another file, `journalctl` with any other flag,
@@ -86,9 +88,13 @@ prompt. They apply to every ssh command.
 | `*docker inspect*` | Prints container environment variables (DB passwords). |
 | `*.env*` `*secret*` `*rclone.conf*` `*.ssh*` `*/etc/*` `*/proc/*` `*..*` | Secret-bearing paths and traversal, if an argument slot ever names a path. |
 | `* -f *` `*--follow*` | Commands that never exit would hang the session. Not a safety rule. |
-| `*--log-file*`, `*docker* -H*`, `*--host*`, `*--context*`, `*docker*--config*` | Backstop for the `docker logs *` wildcard: flags that write a file or point docker at another daemon or config. A denylist, so incomplete by nature (known hole 3). |
+| `*--log-file*` | A flag that writes a file. |
 
-## Security review findings (all six fixed in this version)
+The guards are a backstop only. With no wildcard in any allow rule, a command can only be
+auto-allowed by matching one of the exact texts, so a metacharacter the guards do not list (`<`,
+`(`, `{`, `}`, `\`, `~`, `!`, `#`) cannot ride along.
+
+## Security review findings (all seven fixed in this version)
 
 | # | Finding | Fix |
 | --- | --- | --- |
@@ -99,6 +105,8 @@ prompt. They apply to every ssh command.
 | 5 | `'bash -s' < scripts/check_*.sh` pins the file name, not the content, so editing the script changes what runs on the node unprompted | Dropped; prompts. `/opt/backups/backup_preflight.sh` is also not allowed: `ls -ld` over ssh shows `/opt/backups` and the script are owned by `homelab`, the ssh user, not root. To make a script auto-allowable, install it from Ansible root-owned (mode 0755, in a root-owned directory) and add an exact rule for it. |
 
 | 6 | The `journalctl` rules ended in `*` and leaned on a flag denylist that missed `--cursor-file`, `--image`, `-M`, `--machine` (read other files or machines) | Rules pinned to a unit, a count and `--no-pager`, no wildcard, no journalctl guards. The same pinning applies to `systemctl` (a denylist would miss `-M`, `--root`). |
+
+| 7 | `docker logs *` was the last wildcard; the guards covered `; & \| > $` and backtick but not `<`, `(`, `{`, `}`, `\`, `~`, `!`, `#`, so a crafted argument could escape | Wildcard dropped. Exact `docker logs --tail <N> <container>` for the known container names. A guard cannot list every shell metacharacter, so the design rule is now: no wildcards in allow rules. |
 
 Each attack is a PROMPT line in `tests/ssh_permissions_corpus.tsv`.
 
@@ -160,16 +168,13 @@ Does not stop (known holes):
 
 1. **Secrets in logs.** `docker logs` and `journalctl` print whatever the apps and services logged,
    including secrets an app printed. Your CLAUDE.md rule against reading secrets is the only protection.
-2. **Early-closing the quote.** `ssh ... "docker logs " "-oProxyCommand=echo X" ""` matches
-   `"docker logs *"` and is allowed. Checked harmless: `ssh -G` with that form does not set a
-   `ProxyCommand` (OpenSSH stops reading options at the first word after the host), so the extra
-   words become arguments to the remote `docker logs`. A different ssh client could differ; this was
-   checked only against the OpenSSH on this Mac.
-3. **`docker logs *` is the one wildcard and rests on a denylist.** It takes further arguments
-   (`--tail`, `--since`, a container name). I guarded flags that write or retarget docker
-   (`--log-file`, `-H`, `--host`, `--context`, `--config`), but a flag I did not know about would
-   pass. If you do not want that, delete the rule and let `docker logs` prompt, or pin
-   `docker logs --tail 100 <container>` per container.
+2. **Exact text means exact.** Any variation (another count, `--since`, a container not in
+   `CONTAINERS`) prompts, so diagnosis that needs more will prompt often. That is the intended cost.
+   If a future rule reintroduces a wildcard, the early-closing-quote form
+   `"cmd " "-oProxyCommand=echo X" ""` would match it; `ssh -G` showed OpenSSH on this Mac does not
+   apply an option placed after the host, but that was checked only for this client.
+3. **The container list can go stale.** A new container is not covered until added to `CONTAINERS`
+   (it prompts meanwhile, which is safe).
 4. **Not a boundary.** Per the docs a Bash rule matches text, not intent. Other spellings of ssh
    prompt only because no allow rule matches them. For a hard boundary use a PreToolUse hook or the
    sandbox.
@@ -184,9 +189,10 @@ Does not stop (known holes):
 
 1. Decide the command is read-only on the node with every flag you allow. Check the man page for
    flags that write (`--log-file`, `-o`), run programs (`-exec`) or print secrets (env dumps).
-2. Add it to `REMOTE_ALLOW` in `scripts/ssh_permissions.py`. Prefer `exact`. A trailing ` *` is only
-   for a read-only subcommand after which any argument is harmless: put the `*` after the subcommand,
-   never before it, and add it to the reviewed list in `tests/test_ssh_permissions.sh`.
+2. Add it to `REMOTE_ALLOW` in `scripts/ssh_permissions.py`. Use exact text only: no wildcard, because
+   a `*` matches every shell metacharacter inside the quotes and a guard list cannot be complete
+   (`tests/test_ssh_permissions.sh` fails on any `*` in an allow rule). Pin the unit, container, count
+   or path with a list.
    Never allow a bare program (`rclone *`, `docker *`, `systemctl *`), `docker exec`, `bash -c`,
    `xargs`, `find`, `sed`, `awk`, `curl`, or a script whose file the ssh user can change.
 3. If a flag can write or never exits, add an ask guard.
@@ -200,12 +206,11 @@ for that exact command into your settings, outside this review.
 ## Testing: verified and unverified
 
 - `make test` runs `tests/test_ssh_permissions.sh`: the corpus, no drift between the generator and
-  the JSON, every allow rule anchored to the canonical prefix and a known host, and only reviewed
-  wildcards.
+  the JSON, every allow rule anchored to the canonical prefix and a known host, and no wildcard in any allow rule.
 - `scripts/ssh_permissions.py check` is a **model** of the matching rules, not Claude Code.
 - **Live check against the real engine, done.** The generated JSON (with `ssh` renamed `fssh`) was
   run through Claude Code 2.1.329 (`claude -p`, default mode, `--setting-sources local`, so only that
-  file) with a stub `fssh` that only echoes. The 155 corpus commands (158 lines, minus the three that use `/usr/bin/ssh`,
+  file) with a stub `fssh` that only echoes. The 177 corpus commands (180 lines, minus the three that use `/usr/bin/ssh`,
   `scp` or `sh -c`) were run, each as its own Bash call: every ALLOW ran, and no PROMPT ran.
   Refusals came as "requires approval", "needs approval", "blocked" (input redirect from
   `/tmp/evil.sh`) or a background-operator rejection (`&`). A first model of mine was wrong about

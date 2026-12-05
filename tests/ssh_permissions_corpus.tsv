@@ -32,10 +32,10 @@ ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps" && echo done
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps" 2>&1
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps" 2>/dev/null
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps" | head -5
-# Closing the quote early and adding more arguments: harmless. ssh stops parsing options at the
-# first word after the host (checked with ssh -G: -oProxyCommand after the host is not applied),
-# so these become extra arguments to the remote docker ps.
-ALLOW	ssh -o BatchMode=yes homelab@merry "docker logs " "-oProxyCommand=echo X" ""
+# Closing the quote early to add more arguments: no wildcard rule exists, so these prompt.
+# (ssh -G also showed that -oProxyCommand after the host is not applied.)
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs " "-oProxyCommand=echo X" ""
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps" "-oProxyCommand=echo X" ""
 
 # --- review finding 1: rclone. No flags, no other remote, no on-the-fly backend, no other path
 PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd --config /tmp/x.conf b2-crypt:rpi-homelab-backup/"
@@ -127,6 +127,29 @@ PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps --format '{{.Env}}'"
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps -q"
 PROMPT	ssh -o BatchMode=yes homelab@merry "df -h /"
 PROMPT	ssh -o BatchMode=yes homelab@merry "free -m -s 1"
+
+# --- review finding 7: docker logs wildcard let unguarded shell metacharacters through
+ALLOW	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie"
+ALLOW	ssh -o BatchMode=yes homelab@ub-friend-blue "docker logs --tail 50 traefik"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie < /etc/hosts"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie (reboot)"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie {reboot,}"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie }"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie \\n reboot"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 ~/.ssh/id_ed25519"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie !reboot"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie #"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie <<< reboot"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie 1>/tmp/x"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 7 mealie"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 unknown-container"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs mealie"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie --since 1h"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --tail 100 mealie mealie"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs -H tcp://evil.example:2375 --tail 100 mealie"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --host tcp://evil.example:2375 mealie"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --context other mealie"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps *"
 
 # --- chaining and shell tricks inside the quotes: prompt
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps && systemctl restart docker"

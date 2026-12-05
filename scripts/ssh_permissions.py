@@ -32,13 +32,17 @@ PREFIX = "ssh -o BatchMode=yes homelab@{host}"
 #   exact  only the command as written          "docker version"
 #   args   the command plus arguments           "docker logs *"
 #   both   both of the above
-# The only wildcards are a trailing " *" on the read-only subcommands below. Anything whose
-# arguments could name another file, backend, URL or config is listed as exact text instead.
+# There are NO wildcards in the allow rules: every rule is exact text. A wildcard lets any
+# shell metacharacter through (tested), and a guard denylist cannot list them all.
 NODE_DIRS = ["rpi-home", "rpi-friend"]  # inventory node names: backups live in <remote>/<node>/
 BACKUP_ROOT = "b2-crypt:rpi-homelab-backup/"
 TAIL_COUNTS = [20, 50, 100, 200, 500]
 JOURNAL_UNITS = ["docker", "ssh", "tailscaled", "cron"]
 JOURNAL_COUNTS = [50, 100, 200]
+# container_name values in stacks/base and stacks/apps
+CONTAINERS = ["audiobookshelf", "code-server", "homarr", "mealie", "n8n", "open-webui", "paperless-ngx",
+              "postgres-base", "redis-base", "searxng", "sterling-pdf", "traefik", "wallos"]
+LOG_COUNTS = [50, 100, 200]
 
 REMOTE_ALLOW = [
     ("docker ps", "exact"),
@@ -46,7 +50,6 @@ REMOTE_ALLOW = [
     ("docker ps --format 'table {{.Names}}\\t{{.Status}}'", "exact"),
     ("docker ps -a --format 'table {{.Names}}\\t{{.Status}}'", "exact"),
     ("docker images", "exact"),
-    ("docker logs", "args"),
     ("docker stats --no-stream", "exact"),
     ("docker system df", "exact"),
     ("docker volume ls", "exact"),
@@ -75,6 +78,10 @@ for _cmd in ("lsd", "size"):
 for _node in NODE_DIRS:
     for _cmd in ("lsd", "lsf", "size"):
         REMOTE_ALLOW.append((f"rclone {_cmd} {BACKUP_ROOT}{_node}/", "exact"))
+# docker logs: a fixed count and one known container, no wildcard.
+for _c in CONTAINERS:
+    for _n in LOG_COUNTS:
+        REMOTE_ALLOW.append((f"docker logs --tail {_n} {_c}", "exact"))
 # journalctl: a fixed unit, count and shape, so no flag can be added. journalctl has many flags
 # that read other files or machines (--file, --root, --image, --directory, --cursor-file,
 # -M/--machine), so a flag denylist cannot be complete.
@@ -120,10 +127,6 @@ ASK_GUARDS = [
     # Write- or state-changing flags on otherwise read-only commands, and pointing a command at
     # another host or another journal.
     "ssh *--log-file*",
-    "ssh *docker* -H*",
-    "ssh *--host*",
-    "ssh *--context*",
-    "ssh *docker*--config*",
 ]
 
 
