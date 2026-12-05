@@ -67,7 +67,7 @@ validate_secrets() {
     return $missing
 }
 
-# Every ${VAR} interpolated by the base and apps stacks must be defined in an env file
+# Every ${VAR} interpolated by the base, apps and home stacks must be defined in an env file
 # (a missing one reaches the container as an empty string and fails late, at runtime).
 # Usage: validate_compose_vars <env file>...  (CI has no secrets.env, so it passes secrets.example.env)
 validate_compose_vars() {
@@ -79,7 +79,7 @@ validate_compose_vars() {
             echo -e "  ❌ ${var} ${RED}used in a compose file but not defined in $*${NC}"
             missing=$((missing + 1))
         fi
-    done < <(grep -ohE '\$\{[A-Z][A-Z0-9_]*\}' stacks/base/compose.yml stacks/apps/compose.yml | tr -d '${}' | sort -u)
+    done < <(grep -ohE '\$\{[A-Z][A-Z0-9_]*\}' stacks/base/compose.yml stacks/apps/compose.yml stacks/home/compose.yml | tr -d '${}' | sort -u)
     [[ $missing -eq 0 ]] && echo -e "  ✅ all compose variables ${GREEN}defined${NC}"
     return $missing
 }
@@ -94,6 +94,7 @@ FILES=(
     "env/secrets.env"
     "stacks/base/compose.yml"
     "stacks/apps/compose.yml"
+    "stacks/home/compose.yml"
     "ansible/site.yml"
     "inventory/hosts.ini"
     "Makefile"

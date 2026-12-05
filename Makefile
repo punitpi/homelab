@@ -9,7 +9,7 @@ ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 # Node resolution (inventory node name or the active node -> SSH address). Recipes never parse the inventory themselves.
 RESOLVE=./scripts/resolve_node.sh
 
-.PHONY: help validate test check install-hooks deploy-fan-control check-fan db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network deploy-dns check-dns reboot-nodes pull-images update-images cleanup
+.PHONY: help validate test check install-hooks deploy-fan-control check-fan db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network deploy-dns check-dns deploy-home check-home reboot-nodes pull-images update-images cleanup
 
 help:
 	@echo "Homelab Management Commands"
@@ -35,6 +35,8 @@ help:
 	@echo "  make restore-drill HOST=<node> [NODE=<node>] - Restore the newest backup to scratch, check it, clean up (monthly)"
 	@echo "  make deploy-rclone-mount      - Deploy rclone cloud storage mounts"
 	@echo "  make deploy-all               - Deploy everything (base + mounts + apps + backups)"
+	@echo "  make deploy-home target=<node> [CHECK=1] - Deploy the home stack (refuses, changing nothing, unless home_stack_enabled is set for the node)"
+	@echo "  make check-home [HOST=<node>] - Read-only home stack report (enabled here or not, Mosquitto on loopback); no HOST = all Pi nodes"
 	@echo ""
 	@echo "Docker Images:"
 	@echo "  make pull-images              - Pre-pull all Docker images to all nodes"
@@ -159,6 +161,24 @@ deploy-all:
 	echo "Full deployment complete"; \
 	echo ""; \
 	echo "To enable optional cloud proxy: make deploy-cloud"
+
+# The home stack: only on a node with home_stack_enabled in inventory/host_vars (rpi-home). The
+# target is required: this stack does not follow .active-node or failover.
+deploy-home:
+	@if [ -z "$(target)" ]; then echo "Usage: make deploy-home target=rpi-home [CHECK=1]"; exit 1; fi; \
+	TARGET=$$($(RESOLVE) --name "$(target)") || exit 1; \
+	echo "Home stack on $$TARGET (refuses, changing nothing, unless home_stack_enabled is set for it)..."; \
+	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "home" --limit $$TARGET $(if $(CHECK),--check --diff) --ask-vault-pass
+
+# Read-only report piped to the node over ssh. HOST=<node name> checks one node; without HOST,
+# every node in [rpi_nodes] (a node without the home stack says so and stops).
+check-home:
+	@if [ -n "$(HOST)" ]; then ADDRS=$$($(RESOLVE) "$(HOST)") || exit 1; else ADDRS=$$($(RESOLVE) --group rpi_nodes) || exit 1; fi; \
+	for addr in $$ADDRS; do \
+		echo "=== $$addr ==="; \
+		ssh -o ConnectTimeout=5 -o BatchMode=yes homelab@$$addr 'bash -s' < scripts/check_home.sh 2>&1 || echo "  UNREACHABLE: could not run the home check on $$addr"; \
+		echo ""; \
+	done
 
 # --- Backup & Restore Targets ---
 
