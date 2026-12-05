@@ -99,6 +99,14 @@ MOSQUITTO_ZIGBEE2MQTT_PASSWORD=""'
     assert_refused rpi-home MOSQUITTO_ZIGBEE2MQTT_PASSWORD
 }
 
+test_the_example_secrets_file_declares_every_home_secret_as_a_refused_placeholder() {
+    new_node "$(cat "${REPO_ROOT}/env/secrets.example.env")"
+    grep -q '^MOSQUITTO_HOMEASSISTANT_PASSWORD=your-' "${SB}/secrets.env" || fail "Home Assistant's placeholder is in the example"
+    grep -q '^MOSQUITTO_ZIGBEE2MQTT_PASSWORD=your-' "${SB}/secrets.env" || fail "Zigbee2MQTT's placeholder is in the example"
+    run_role rpi-home "${ENABLED}"
+    assert_refused rpi-home 'MOSQUITTO_HOMEASSISTANT_PASSWORD, MOSQUITTO_ZIGBEE2MQTT_PASSWORD'
+}
+
 test_the_vault_secrets_take_precedence_over_the_local_file() {
     new_node 'MOSQUITTO_HOMEASSISTANT_PASSWORD=your-placeholder
 MOSQUITTO_ZIGBEE2MQTT_PASSWORD=your-placeholder'
@@ -209,6 +217,27 @@ test_check_mode_changes_nothing() {
     run_role rpi-home "${ENABLED}" --check --diff
     assert_eq "$(changed_count)" 0 "check mode after a real run reports no change"
     assert_eq "$(tree_hash "${APPDATA}")" "${before}" "and touches nothing"
+}
+
+# The real play (what `make deploy-home` runs): on a node without the flag the gate is the first
+# thing that happens, so no other role (compose-deploy, or common writing env files) gets to run.
+test_deploy_home_refuses_a_node_without_the_flag_before_any_other_task() {
+    if ANSIBLE_HOME="${SB}/ansible-home" ansible-doc -t module community.docker.docker_compose_v2 2>&1 | grep -q 'was not found'; then
+        echo "    SKIP: community.docker is not installed (ansible-galaxy collection install -r ansible/requirements.yml); site.yml cannot load" >&2
+        return 0
+    fi
+    new_node
+    printf '[rpi_nodes]\nrpi-friend\n' > "${SB}/hosts.ini"
+    local rc=0
+    ANSIBLE_HOME="${SB}/ansible-home" ANSIBLE_NOCOLOR=1 ANSIBLE_LOCALHOST_WARNING=False ANSIBLE_DEPRECATION_WARNINGS=False \
+        ansible-playbook -i "${SB}/hosts.ini" -c local -e ansible_python_interpreter=auto_silent -e ansible_become=false \
+        -e "APPDATA_PATH=${APPDATA}" -e "STACKS_PATH=${SB}/stacks" --tags home \
+        "${REPO_ROOT}/ansible/site.yml" > "${SB}/role.out" 2>&1 || rc=$?
+    [[ ${rc} -ne 0 ]] || fail "deploy-home must refuse: $(tail -n 5 "${SB}/role.out")"
+    grep -q "rpi-friend: the home stack is not enabled" "${SB}/role.out" || fail "names the node: $(tail -n 5 "${SB}/role.out")"
+    assert_eq "$(grep '^TASK \[' "${SB}/role.out" | grep -vc 'Gathering Facts')" 1 "the gate is the only task that ran (fact gathering reads only)"
+    assert_no_path "${SB}/stacks" "no stack directory created"
+    assert_eq "$(find "${APPDATA}" -mindepth 1 | wc -l | tr -d ' ')" 0 "nothing created in app data"
 }
 
 run_tests

@@ -109,7 +109,22 @@
   changed_when: true  # always regenerates the file
   when: stack_name == 'cloud'
 
+# Check mode creates nothing, so on a node that never had this stack there is no project for
+# compose to preview. Say so instead of failing the whole preview.
+- name: Look for the deployed compose file
+  ansible.builtin.stat:
+    path: '{{ STACKS_PATH }}/{{ stack_name }}/compose.yml'
+  register: compose_file_stat
+
+- name: Say that check mode cannot preview a first deploy of this stack
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: the {{ stack_name }} stack has never been deployed here, so check mode
+      cannot ask compose what it would start. A real run creates every container in the compose file.
+  when: ansible_check_mode and not compose_file_stat.stat.exists
+
 - name: Deploy the stack from its compose file
+  when: not (ansible_check_mode and not compose_file_stat.stat.exists)
   community.docker.docker_compose_v2:
     project_src: '{{ STACKS_PATH }}/{{ stack_name }}'
     files:

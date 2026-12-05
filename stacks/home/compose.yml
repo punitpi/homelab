@@ -1,0 +1,25 @@
+# Home stack: the home-automation containers, run only on the node that holds the Zigbee
+# coordinator (home_stack_enabled in inventory/host_vars/<node name>.yml; only rpi-home).
+# Deployed by `make deploy-home target=<node>`: the home role writes the configuration under app
+# data first (ansible/roles/home), then compose-deploy starts this file. Not moved by failover.
+# Images are pinned to exact tags: an upgrade is a tag change here plus deploy-home.
+services:
+  # MQTT broker for Home Assistant and Zigbee2MQTT. Its own bridge network, published on
+  # 127.0.0.1 only: nothing on the LAN or the tailnet can reach it. No anonymous access; the
+  # users and password file come from the home role.
+  mosquitto:
+    image: eclipse-mosquitto:2.1.4-alpine
+    container_name: mosquitto
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ${APPDATA_PATH}/mosquitto/config:/mosquitto/config:ro
+      - ${APPDATA_PATH}/mosquitto/data:/mosquitto/data
+    networks:
+      - home
+
+networks:
+  home:
+    name: home
+    driver: bridge
