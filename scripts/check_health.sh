@@ -1,5 +1,6 @@
 #!/bin/bash
-# Runs ON a node (piped over ssh by `make check-health`): one health report for base and apps.
+# Runs ON a node (piped over ssh by `make check-health`): one health report for every stack
+# deployed there (base, apps where enabled, and any other, such as home).
 #
 # The set of services is derived from the compose files deployed on the node
 # (${STACKS_PATH}/<stack>/compose.yml), so adding a service to a compose file is all it takes
@@ -8,6 +9,10 @@
 #   - each published port: an HTTP answer for a routed service, a TCP connect otherwise
 #   - each Traefik router hostname (Host(`...`) label), through this node's Traefik, to tell
 #     "the app is down" from "the app is up but Traefik is not routing to it"
+# A service with network_mode: host publishes nothing to derive from, so it declares its probe
+# in labels only this check reads: homelab.health.port (HTTP when a host is declared, TCP
+# otherwise) and optionally homelab.health.host (a hostname such as ha.${DOMAIN}, probed
+# through Traefik). Without homelab.health.port it is listed as unchecked, never skipped.
 # A service that is still starting is retried, so slow Pi boots are not reported as DOWN.
 # Every failure is named with its endpoint and likely causes. Exit status: 0 healthy, 1 a
 # service failed, 2 the check could not run. See docs/HEALTH-CHECKS.md.
@@ -28,10 +33,15 @@ DOLLAR='$'
 DOMAIN_REF="${DOLLAR}{DOMAIN}" # how compose files write the domain in a router rule
 
 # Reads one compose file and prints one tab-separated record per service:
-#   svc STACK SERVICE CONTAINER PORTS HOSTS      (PORTS: ip:port,...  HOSTS: names,...  "-" if none)
+#   svc STACK SERVICE CONTAINER PORTS HOSTS PROBE (PORTS: ip:port,...  HOSTS: names,...  "-" if none;
+#                                                  PROBE: derived, declared or unchecked)
 #   warn MESSAGE                                  (something it could not read)
 # Understands what these files use: list or map labels, short or long port syntax. Only labels
 # of services with traefik.enable=true yield hostnames (Traefik runs with exposedbydefault=false).
+# A service with network_mode: host has no published ports to derive from (Docker discards
+# them), so its probe comes from its own labels instead: homelab.health.port (probed directly)
+# and, optionally, homelab.health.host (probed through Traefik). PROBE is "declared" when the
+# port label is there and "unchecked" when it is not.
 # POSIX awk only: the nodes have mawk or gawk.
 read -r -d '' PARSER <<'AWK'
 function unq(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); if (s ~ /^".*"$/ || s ~ /^\047.*\047$/) s = substr(s, 2, length(s) - 2); return s }
@@ -52,6 +62,8 @@ function flushlong() {
 }
 function label(key, val,    s, inner, h) {
     if (key == "traefik.enable") { enabled = (val == "true"); return }
+    if (key == "homelab.health.port") { hport = val; return }
+    if (key == "homelab.health.host") { hhost = val; return }
     if (key ~ /^traefik\.http\.routers\.[^.]+\.rule$/) {
         s = val
         while (match(s, /Host\([^)]*\)/)) {
@@ -65,11 +77,21 @@ function label(key, val,    s, inner, h) {
         }
     }
 }
-function flush() {
+function flush(    probe) {
     if (name == "") return
     flushlong()
+    probe = "derived"
+    if (!enabled) hosts = ""
+    if (netmode == "host") {
+        ports = ""
+        if (hport != "") addport("127.0.0.1", hport)
+        probe = (ports == "" ? "unchecked" : "declared")
+        if (hhost != "") hosts = hhost
+    } else if (hport != "" || hhost != "") {
+        warn = warn sprintf("warn\t%s/%s: homelab.health.* labels are read only for network_mode: host services; they are ignored here\n", stack, name)
+    }
     printf "%s", warn
-    printf "svc\t%s\t%s\t%s\t%s\t%s\n", stack, name, (cname == "" ? stack "-" name "-1" : cname), (ports == "" ? "-" : ports), (enabled && hosts != "" ? hosts : "-")
+    printf "svc\t%s\t%s\t%s\t%s\t%s\t%s\n", stack, name, (cname == "" ? stack "-" name "-1" : cname), (ports == "" ? "-" : ports), (hosts != "" ? hosts : "-"), probe
     name = ""
 }
 {
@@ -82,6 +104,7 @@ function flush() {
     if (ind == 2 && t ~ /^[A-Za-z0-9._-]+:[ \t]*$/) {
         flush(); name = t; sub(/:.*$/, "", name)
         cname = ""; ports = ""; hosts = ""; enabled = 0; warn = ""; sect = ""; lp_pub = ""; lp_ip = ""
+        netmode = ""; hport = ""; hhost = ""
         next
     }
     if (name == "") next
@@ -89,6 +112,7 @@ function flush() {
         flushlong()
         sect = t; sub(/:.*$/, "", sect)
         if (sect == "container_name") { cname = t; sub(/^[^:]*:/, "", cname); cname = unq(cname) }
+        else if (sect == "network_mode") { netmode = t; sub(/^[^:]*:/, "", netmode); netmode = unq(netmode) }
         next
     }
     if (sect == "ports") {
@@ -157,14 +181,15 @@ http_up() { case "$1" in 2?? | 3?? | 401 | 403) return 0 ;; *) return 1 ;; esac;
 
 PROBLEMS=()
 NOTES=()
+UNCHECKED=()
 ANY_FAILED=0
 
 add_problem() { # service endpoint what cause
     PROBLEMS+=("$(printf '%s\t%s\t%s\t%s' "$1" "$2" "$3" "$4")")
 }
 
-check_service() { # stack service container ports hosts
-    local stack="$1" service="$2" container="$3" ports="$4" hosts="$5"
+check_service() { # stack service container ports hosts probe
+    local stack="$1" service="$2" container="$3" ports="$4" hosts="$5" probe="$6"
     local port="" domain host="" proxy_url="" direct_url="" try
     local state direct_res proxy_res pending failed
     local -a found=()
@@ -184,6 +209,15 @@ check_service() { # stack service container ports hosts
     [[ -z "${host}" ]] || proxy_url="https://${host}/"
     # A routed service is an HTTP app; anything else with a port (a database) gets a TCP connect.
     if [[ -n "${port}" && "${hosts}" != - ]]; then direct_url="http://localhost:${port}/"; fi
+
+    # Where Traefik's route comes from decides what to check when it fails: container labels and
+    # the traefik network for a derived service; a file route to the host for a host-networked one.
+    local route_404="Otherwise check the container is on the traefik network and the router labels (docker logs --tail 50 traefik)"
+    local route_5xx="wrong loadbalancer.server.port label, the container is not on the traefik network, or the app is still starting"
+    if [[ "${probe}" != derived ]]; then
+        route_404="Otherwise check the Traefik file route for ${host} is deployed on this node: a host-networked service has no labels Traefik can read (docker logs --tail 50 traefik)"
+        route_5xx="the file route's backend address or port is wrong, the firewall does not let the traefik network reach port ${port:-?} on the host, or the app is still starting"
+    fi
 
     for ((try = 1; try <= RETRIES; try++)); do
         pending=0
@@ -259,10 +293,10 @@ check_service() { # stack service container ports hosts
                     esac
                 elif [[ "${CODE}" == 404 ]]; then
                     pending=1
-                    found+=("${proxy_url%/}|HTTP 404 from Traefik|Traefik has no router for ${host}. If every hostname returns 404, Traefik is too old for this Docker Engine (needs v3.6 or newer: see CLAUDE.md). Otherwise check the container is on the traefik network and the router labels (docker logs --tail 50 traefik)")
+                    found+=("${proxy_url%/}|HTTP 404 from Traefik|Traefik has no router for ${host}. If every hostname returns 404, Traefik is too old for this Docker Engine (needs v3.6 or newer: see CLAUDE.md). ${route_404}")
                 elif [[ "${CODE}" == 502 || "${CODE}" == 503 || "${CODE}" == 504 ]]; then
                     pending=1
-                    found+=("${proxy_url%/}|HTTP ${CODE} from Traefik|Traefik matched the router but cannot reach the app: wrong loadbalancer.server.port label, the container is not on the traefik network, or the app is still starting")
+                    found+=("${proxy_url%/}|HTTP ${CODE} from Traefik|Traefik matched the router but cannot reach the app: ${route_5xx}")
                 elif ! http_up "${CODE}"; then
                     failed=1
                     found+=("${proxy_url%/}|unexpected HTTP ${CODE}|The app answers through Traefik but with an error. docker logs --tail 50 ${container}")
@@ -284,6 +318,10 @@ check_service() { # stack service container ports hosts
         done
     fi
     [[ "${direct_res}" == - || -z "${port}" ]] || direct_res=":${port} ${direct_res}"
+    if [[ "${probe}" == unchecked ]]; then
+        direct_res="unchecked"
+        UNCHECKED+=("${service}: host networking and no homelab.health.port label, so only its container is checked. Declare its port (and hostname, if Traefik routes it): see docs/HEALTH-CHECKS.md")
+    fi
     printf '%-6s %-16s %-24s %-18s %-14s %s\n' "${stack}" "${service}" "${state}" "${direct_res}" "${proxy_res}" "${result}"
 }
 
@@ -310,16 +348,16 @@ main() {
         return 2
     }
 
-    local stack skipped=() rows=() records kind a b c d e
+    local stack skipped=() rows=() records kind a b c d e f
     while IFS= read -r stack; do
         if [[ "${stack}" == apps ]] && ! apps_enabled; then
             skipped+=("apps")
             continue
         fi
         records="$(awk -v stack="${stack}" "${PARSER}" "${STACKS_PATH}/${stack}/compose.yml")"
-        while IFS=$'\t' read -r kind a b c d e; do
+        while IFS=$'\t' read -r kind a b c d e f; do
             case "${kind}" in
-                svc) rows+=("$(printf '%s\t%s\t%s\t%s\t%s' "${a}" "${b}" "${c}" "${d}" "${e}")") ;;
+                svc) rows+=("$(printf '%s\t%s\t%s\t%s\t%s\t%s' "${a}" "${b}" "${c}" "${d}" "${e}" "${f}")") ;;
                 warn) echo "WARNING: ${a}" >&2 ;;
             esac
         done <<< "${records}"
@@ -334,7 +372,8 @@ main() {
     if [[ "${mode}" == list ]]; then
         printf '%-6s %-16s %-24s %-28s %s\n' stack service container ports hostnames
         for row in "${rows[@]}"; do
-            IFS=$'\t' read -r a b c d e <<< "${row}"
+            IFS=$'\t' read -r a b c d e f <<< "${row}"
+            [[ "${f}" != unchecked ]] || d=unchecked
             printf '%-6s %-16s %-24s %-28s %s\n' "${a}" "${b}" "${c}" "${d}" "${e}"
         done
         return 0
@@ -343,14 +382,18 @@ main() {
     printf '%-6s %-16s %-24s %-18s %-14s %s\n' Stack Service Container Direct Traefik Result
     printf '%-6s %-16s %-24s %-18s %-14s %s\n' ----- ------- --------- ------ ------- ------
     for row in "${rows[@]}"; do
-        IFS=$'\t' read -r a b c d e <<< "${row}"
-        check_service "${a}" "${b}" "${c}" "${d}" "${e}"
+        IFS=$'\t' read -r a b c d e f <<< "${row}"
+        check_service "${a}" "${b}" "${c}" "${d}" "${e}" "${f}"
     done
 
     echo
     [[ ${#skipped[@]} -eq 0 ]] || echo "Skipped: the apps stack (APPS_ENABLED is not true on this node: it runs the base stack only)."
     local note
     for note in ${NOTES[@]+"${NOTES[@]}"}; do echo "Note: ${note}"; done
+    if [[ ${#UNCHECKED[@]} -gt 0 ]]; then
+        echo "Unchecked (reported, not failed):"
+        for note in "${UNCHECKED[@]}"; do echo "  ${note}"; done
+    fi
 
     if [[ ${ANY_FAILED} -eq 1 ]]; then
         echo

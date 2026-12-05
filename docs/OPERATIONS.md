@@ -32,6 +32,17 @@ make check-health HOST=rpi-home    # one node (make check-urls is the same check
 ssh homelab@merry "docker ps --format 'table {{.Names}}\t{{.Status}}'"
 ```
 
+The check derives each service's probes from its compose file: published ports and Traefik router labels. A service on host networking (`network_mode: host`, as in the home stack) has neither, so it declares them in labels that only the health check reads:
+
+```yaml
+    network_mode: host
+    labels:
+      - "homelab.health.port=8123"           # probed on 127.0.0.1: HTTP if a host is declared, else TCP
+      - "homelab.health.host=ha.${DOMAIN}"   # optional: probed through this node's Traefik
+```
+
+A host-networked service without `homelab.health.port` is listed as `unchecked` (its container is still checked). Details: `docs/HEALTH-CHECKS.md`, "Host-networked services".
+
 ### Viewing Logs
 
 ```bash
@@ -373,6 +384,57 @@ A 3-pin fan (supply, ground, tach) has no PWM input, so its speed is changed by 
 ### Known unknowns (confirm on the first real deploy)
 
 The exact `pwm-fan` pin parameter (`fan_gpio_<pin>`), the PWM frequency of the overlays, whether both operating systems use `/boot/firmware/config.txt`, the thermal cooling-device names `check-fan` matches, and how a given fan behaves at low duty cycles are unverified. On `ub-friend-blue` the overlays directory holds a `.bak` copy of **every** overlay (350 files, not just the fan ones), which looks like a firmware package update's backup. The role ignores them and `check-fan` only counts them.
+
+## Traefik Network Subnet
+
+The base stack pins the `traefik` Docker network to `172.18.0.0/16`. The file pins only the subnet; the gateway, the host's address on the bridge, is `172.18.0.1` on merry today. The home stack's Traefik route, its UFW rule and Home Assistant's trusted proxies use these addresses, so they must not depend on what Docker picked when the network was first created.
+
+### Does Compose recreate the network?
+
+**Yes**, on the first deploy of the pinned file. Compose stamps each network it creates with a `com.docker.compose.config-hash` label, a hash of the whole network definition (`ipam` included). When the hash in the file differs from the label on the live network, `docker compose up` stops the base project's containers on it, disconnects them, removes the network and creates it again. Checked in the Compose source, not by running it: `pkg/compose/reconcile.go` (`reconcileNetworks`, `planRecreateNetworks`) and `internal/confighash/hash.go` at v5.8.0 (merry), `pkg/compose/create.go` (`removeDivergedNetwork`) at v5.0.2 (ub-friend-blue). A network with no hash label would be left alone, but both nodes' networks carry one (read on 2026-12-05).
+
+Two Docker refusals follow from that (inferred from Docker's behaviour, not observed here), and the rollout below avoids both. Each would fail the deploy **after** the base containers were already stopped, leaving Traefik, Postgres and Redis down:
+
+- **Other projects' containers on the network.** Compose only stops and disconnects its own project's containers, and Docker refuses to remove a network with active endpoints. On merry every app container (the apps stack uses `traefik` as an external network) is attached, so the apps stack must be taken down first.
+- **Another network holding the subnet.** On ub-friend-blue the `traefik` network is `172.19.0.0/16`, because a stale, empty `base_default` network (left by Compose 2.39.4 in October 2025) holds `172.18.0.0/16`. Docker refuses to create a network whose subnet overlaps another, so `base_default` must be removed first. The standby's subnet then changes from `.19` to `.18`.
+
+What restarts: on merry, the base containers (stopped and reconnected, not recreated, in Compose v5.8.0) and every app container (removed by `down` and recreated by the apps deploy; their data is bind-mounted under the app data path, so nothing is lost). On ub-friend-blue, the base containers (recreated in Compose v5.0.2). Until a node is rolled out, every base deploy there (`make deploy-base`, `make failover`) recreates the network, so do this before the next routine deploy.
+
+### Rollout (owner-run, one node at a time, at a quiet time)
+
+`make deploy-base` deploys to every RPi node at once; use the per-node commands below instead.
+
+1. **Preview.** Check mode shows the change to `compose.yml` but cannot show the recreate: the copy task writes nothing in check mode, so Compose's dry run still reads the node's old file. Expect the `compose.yml` diff to add the `ipam` lines; that check-mode run of this playbook works end to end is unverified (it has not been run against a node).
+
+   ```bash
+   ansible-playbook -i inventory/hosts.ini ansible/site.yml --tags base --limit rpi-home --check --diff --ask-vault-pass
+   ```
+
+2. **merry (rpi-home).** Take the apps stack down, deploy base, then deploy apps:
+
+   ```bash
+   ssh homelab@merry "cd /opt/stacks/apps && docker compose down"
+   ansible-playbook -i inventory/hosts.ini ansible/site.yml --tags base --limit rpi-home --ask-vault-pass
+   make deploy-apps target=rpi-home
+   ```
+
+3. **ub-friend-blue (rpi-friend).** Remove the stale network (Docker refuses if a container still uses it), preview as in step 1 with `--limit rpi-friend`, then deploy base:
+
+   ```bash
+   ssh homelab@ub-friend-blue "docker network rm base_default"
+   ansible-playbook -i inventory/hosts.ini ansible/site.yml --tags base --limit rpi-friend --ask-vault-pass
+   ```
+
+4. **Confirm**, on each node:
+
+   ```bash
+   ssh homelab@merry "docker network inspect traefik --format '{{json .IPAM.Config}} {{range .Containers}}{{.Name}} {{end}}'"
+   # expect [{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}] and traefik, postgres-base, redis-base (plus the apps on merry)
+   make check-health HOST=rpi-home
+   make check-urls HOST=rpi-home
+   ```
+
+If a deploy fails part-way, the base containers may be stopped: read the error, fix its cause (an attached container or an overlapping network, `docker network ls`), and run the same deploy again.
 
 ## Failover
 

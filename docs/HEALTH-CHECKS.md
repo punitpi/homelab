@@ -1,6 +1,6 @@
 # Health checks
 
-`make check-health` answers "is everything on this node up?" with one report for the base and apps stacks. It is derived from the compose files, so a new service is checked with no second edit. This page records why it is built that way and how to read it.
+`make check-health` answers "is everything on this node up?" with one report for every stack deployed on it (base, apps where enabled, and the home stack where it runs). It is derived from the compose files, so a new service is checked with no second edit. This page records why it is built that way and how to read it.
 
 ## Use
 
@@ -17,13 +17,34 @@ For each service it reports:
 | Column | Meaning |
 | --- | --- |
 | Container | `docker inspect` state, plus the health status when the image defines a health check |
-| Direct | The first published port: an HTTP answer for a service with a Traefik router, a TCP connect for the rest (Postgres, Redis) |
+| Direct | The first published port: an HTTP answer for a service with a Traefik router, a TCP connect for the rest (Postgres, Redis). For a host-networked service, the declared port, or `unchecked` (see below) |
 | Traefik | The router hostname, requested through this node's own Traefik (`--resolve host:443:127.0.0.1`), so DNS and Tailscale are not involved |
 | Result | `OK` or `FAIL`; each failure is then listed with its endpoint and likely causes |
 
 An answer counts as up when it is 2xx, 3xx, 401 or 403 (redirects and login walls are normal for these apps). Anything else is a failure.
 
 Retrying while starting: a service is polled up to `CHECK_RETRIES` times (default 6), `CHECK_DELAY` seconds apart (default 5), while it is in a start-up state: container `restarting` or health `starting`, no answer on its port, or Traefik answering 404, 502, 503 or 504 (Traefik takes a few seconds to pick up a new container). A container that is missing, created, exited, paused or unhealthy is reported at once; waiting will not fix it.
+
+## Host-networked services: declared probes
+
+A service with `network_mode: host` (the home stack's Home Assistant, Zigbee2MQTT and Matter server) has no published ports, and Docker discards any `ports:` it lists, so there is nothing to derive a probe from. Such a service declares its probe in two labels that only this check reads (Docker and Traefik ignore them):
+
+| Label | Value | Probe |
+| --- | --- | --- |
+| `homelab.health.port` | The port it listens on, as a number | Direct, on `127.0.0.1`: HTTP when a hostname is declared, a TCP connect otherwise |
+| `homelab.health.host` | Optional. The hostname written as in a router rule, for example `ha.${DOMAIN}` | Through this node's Traefik, exactly as a router hostname; `${DOMAIN}` is filled in the same way |
+
+```yaml
+  homeassistant:
+    network_mode: host
+    labels:
+      - "homelab.health.port=8123"
+      - "homelab.health.host=ha.${DOMAIN}"
+```
+
+The hostname label does not need `traefik.enable`: a host-networked service is routed by a Traefik file route, not by labels. When that probe fails, the likely causes point at the file route and the firewall (Traefik reaches the host through UFW) instead of container labels and the `traefik` network.
+
+A host-networked service without `homelab.health.port` is not skipped: its container is still checked, its Direct column says `unchecked`, and it is listed under "Unchecked" after the table with the label to add. An unchecked port is reported, not failed. The labels are read only for host-networked services; on any other service they are flagged with a warning and the published port stays the probe.
 
 The apps stack is checked only on a node whose `local.env` has `APPS_ENABLED=true` (the same rule as the deploy), so the standby is reported as base only, not as ten services down. The compose file of the apps stack is present on the standby, so its presence cannot be the signal.
 
@@ -64,9 +85,10 @@ The rule is in the compose files only: add a service with `ports:` and Traefik l
 - The parser reads the forms used here: list or map `labels:`, short or long `ports:`. A published port written as a variable (`"${PORT}:80"`) cannot be known without the env file and is flagged as a warning, not silently dropped.
 - Without `container_name:` the container is looked up as `<stack>-<service>-1` (the compose default project name). Every service here sets `container_name`.
 - Only the first published port of a service is probed, and only the first `Host(...)` of its router.
+- A host-networked service is probed only through its `homelab.health.*` labels; the check cannot tell whether the declared port is the one the service really uses.
 - Needs `DOMAIN` for the Traefik probe: read from the environment, else from `/opt/stacks/<stack>/.env`. If neither has it, that probe is skipped with a note and the rest still runs.
 - A service whose `ports:` is not published on this node (for example behind another proxy) shows no Direct result; the container and Traefik checks still run.
 
 ## Tests
 
-`tests/test_check_health.sh` runs the real script against a fixture stacks directory with stand-ins for `docker` and `curl` (and real local sockets for the TCP case), so no Docker or network is needed. One test parses the real `stacks/*/compose.yml` and asserts all 13 services and their published ports, which guards the parser against the actual files.
+`tests/test_check_health.sh` runs the real script against a fixture stacks directory with stand-ins for `docker` and `curl` (and real local sockets for the TCP case), so no Docker or network is needed. Fixture tests cover host-networked services: a declared port and hostname probed, a dead port and a Traefik 404 or 502 failing with the service named, and an undeclared one listed as unchecked. One test parses the real `stacks/*/compose.yml` and asserts all 13 services and their published ports, which guards the parser against the actual files.
