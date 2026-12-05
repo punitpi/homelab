@@ -23,11 +23,10 @@ Day-to-day operations and maintenance. Run `make help` for every command. In `ss
 ### Checking System Health
 
 ```bash
-# Check base stack containers (traefik, postgres, redis)
-make check-health
-
-# Check app service URLs (use this to verify apps are actually responding)
-make check-urls HOST=rpi-home
+# One report for base and apps, per node: container state, port, Traefik route,
+# with likely causes for anything failing (details: docs/HEALTH-CHECKS.md)
+make check-health                  # every node
+make check-health HOST=rpi-home    # one node (make check-urls is the same check)
 
 # Or manually check containers on the node
 ssh homelab@merry "docker ps --format 'table {{.Names}}\t{{.Status}}'"

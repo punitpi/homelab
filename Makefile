@@ -23,7 +23,7 @@ help:
 	@echo "  make install-hooks            - Run those checks before every commit"
 	@echo "  make deploy-fan-control target=<node> [CHECK=1] - Configure the fan (CHECK=1 shows the change only; reboot needed to apply)"
 	@echo "  make check-fan                - Read-only fan, temperature and throttling check on every Pi node"
-	@echo "  make check-health             - Check service health on all nodes"
+	@echo "  make check-health [HOST=<node>] - Check every service in the compose files (base and apps), with likely causes; no HOST = all nodes"
 	@echo ""
 	@echo "Deployment:"
 	@echo "  make deploy-base              - Deploy base stack (PostgreSQL, Redis) to RPi nodes"
@@ -64,8 +64,8 @@ help:
 	@echo "  make cleanup target=<type>    - Clean up resources (cloud-base, docker, rpi-docker, cloud-docker)"
 	@echo ""
 	@echo "Monitoring:"
-	@echo "  make check-health             - Check Docker container status on all nodes"
-	@echo "  make check-urls               - Check if all service URLs are accessible"
+	@echo "  make check-health [HOST=<node>] - Container, port and Traefik route of every service (no HOST: all nodes)"
+	@echo "  make check-urls [HOST=<node>] - Same check; HOST defaults to the active node"
 	@echo "  make show-logs                - Show recent Docker logs from a host"
 	@echo "  make show-resources           - Show resource usage (CPU, memory, disk)"
 	@echo ""
@@ -326,21 +326,22 @@ failover:
 
 # --- Monitoring & Health Check Targets ---
 
+# One check for base and apps, derived from the compose files on each node (scripts/check_health.sh).
+# HOST=<node name> checks one node; without HOST, every node in [rpi_nodes].
 check-health:
-	@echo "Checking health of all services..."
-	@echo ""
-	@for host in $$($(RESOLVE) --group rpi_nodes); do \
-		echo "=== $$host ==="; \
-		ssh -o ConnectTimeout=5 homelab@$$host "docker ps --format 'table {{.Names}}\t{{.Status}}'" 2>/dev/null || echo "  Could not connect"; \
+	@if [ -n "$(HOST)" ]; then ADDRS=$$($(RESOLVE) "$(HOST)") || exit 1; else ADDRS=$$($(RESOLVE) --group rpi_nodes) || exit 1; fi; \
+	rc=0; \
+	for addr in $$ADDRS; do \
+		echo "=== $$addr ==="; \
+		ssh -o ConnectTimeout=5 homelab@$$addr 'bash -s' < scripts/check_health.sh || rc=1; \
 		echo ""; \
-	done
+	done; \
+	exit $$rc
 
+# The old name for the same check; HOST defaults to the active node.
 check-urls:
-	@HOST=$$($(RESOLVE) --name "$(HOST)") || exit 1; \
-	ANSIBLE_HOST=$$($(RESOLVE) "$$HOST") || exit 1; \
-	echo "Checking service URLs on $$HOST ($$ANSIBLE_HOST)..."; \
-	echo ""; \
-	ssh homelab@$$ANSIBLE_HOST 'bash -s' < scripts/check_urls.sh
+	@NODE=$$($(RESOLVE) --name "$(HOST)") || exit 1; \
+	$(MAKE) --no-print-directory check-health HOST=$$NODE
 
 show-resources:
 	@echo "Resource usage on all nodes..."

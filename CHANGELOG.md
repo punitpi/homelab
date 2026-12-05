@@ -6,6 +6,9 @@ A brief record of operational changes and infrastructure decisions.
 
 ## 05-12-2026
 
+### One health check, derived from the compose files (issue #17)
+`make check-health` now reports base and apps in one run, per node. The services, published ports and Traefik hostnames come from the compose files on the node, so adding a service needs no second edit; it still retries while services start and names likely causes for each failure. `make check-urls` is kept as the same check. `scripts/check_urls.sh` and its hand-written service list are gone. The reasoning for choosing published ports plus router labels over compose health checks is in `docs/HEALTH-CHECKS.md`. Deploy: nothing to deploy, the check is piped to the node over ssh.
+
 ### Removed the remaining Authentik remnants (issue #13)
 Removed the Authentik services, volumes and forward-auth middleware from the cloud stack, the cloud Traefik override file, the `authentik-*` Makefile targets and image pre-pulls, the container templates and the setup guide. The cloud Traefik dashboard router is no longer exposed. The cloud stack now has no auth layer in front of its routes; add one before enabling the cloud node.
 
