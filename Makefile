@@ -9,7 +9,7 @@ ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 # Node resolution (inventory node name or the active node -> SSH address). Recipes never parse the inventory themselves.
 RESOLVE=./scripts/resolve_node.sh
 
-.PHONY: help validate test check install-hooks deploy-fan-control check-fan db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup
+.PHONY: help validate test check install-hooks deploy-fan-control check-fan db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network deploy-dns check-dns reboot-nodes pull-images update-images cleanup
 
 help:
 	@echo "Homelab Management Commands"
@@ -57,9 +57,8 @@ help:
 	@echo "Maintenance:"
 	@echo "  make update-packages          - Update system packages on all nodes"
 	@echo "  make configure-network        - Configure network priority (Ethernet over WiFi)"
-	@echo "  make configure-dns            - Configure DNS with Tailscale + fallbacks"
-	@echo "  make enable-tailscale-dns     - Enable Tailscale DNS on all nodes"
-	@echo "  make disable-tailscale-dns    - Disable Tailscale DNS on all nodes"
+	@echo "  make deploy-dns target=<node> [CHECK=1] - Apply the node's DNS settings (CHECK=1 shows the change only; restarts nothing)"
+	@echo "  make check-dns                - Read-only DNS check (resolver owner, Tailscale DNS, stale files, lookups) on every Pi node"
 	@echo "  make reboot-nodes             - Reboot all nodes (causes downtime)"
 	@echo "  make cleanup target=<type>    - Clean up resources (cloud-base, docker, rpi-docker, cloud-docker)"
 	@echo ""
@@ -366,20 +365,17 @@ configure-network:
 	$(ANSIBLE_PLAYBOOK) ansible/playbooks/configure-network-priority.yml -l rpi_nodes --ask-vault-pass
 	@echo "Network configuration complete"
 
-configure-dns:
-	@echo "Configuring DNS with Tailscale + fallbacks on RPi nodes..."
-	$(ANSIBLE_PLAYBOOK) ansible/playbooks/configure-dns.yml --limit rpi_nodes --ask-vault-pass
-	@echo "DNS configuration complete"
+deploy-dns:
+	@TARGET=$$($(RESOLVE) --name "$(target)") || { echo "Usage: make deploy-dns target=rpi-home [CHECK=1] (see docs/DNS-CONFIGURATION.md)"; exit 1; }; \
+	echo "DNS on $$TARGET (removes stale drop-ins, sets accept-dns from tailscale_accept_dns; restarts nothing)..."; \
+	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "dns" --limit $$TARGET $(if $(CHECK),--check --diff) --ask-vault-pass
 
-enable-tailscale-dns:
-	@echo "Enabling Tailscale DNS on RPi nodes..."
-	$(ANSIBLE_PLAYBOOK) ansible/playbooks/enable-tailscale-dns.yml --limit rpi_nodes --ask-vault-pass
-	@echo "Tailscale DNS enabled"
-
-disable-tailscale-dns:
-	@echo "Disabling Tailscale DNS on RPi nodes..."
-	$(ANSIBLE_PLAYBOOK) ansible/playbooks/disable-tailscale-dns.yml --limit rpi_nodes --ask-vault-pass
-	@echo "Tailscale DNS disabled"
+check-dns:
+	@for host in $$($(RESOLVE) --group rpi_nodes); do \
+		echo "=== $$host ==="; \
+		ssh -o ConnectTimeout=5 -o BatchMode=yes homelab@$$host 'bash -s' < scripts/check_dns.sh 2>&1 || echo "  UNREACHABLE: could not run the DNS check on $$host"; \
+		echo ""; \
+	done
 
 reboot-nodes:
 	@echo "WARNING: This will reboot ALL nodes!"

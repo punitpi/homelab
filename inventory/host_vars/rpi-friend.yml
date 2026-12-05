@@ -1,4 +1,11 @@
 ---
 # Timezone for the apps and backup stamps (written to local.env). rpi-friend (ub-friend-blue) is in India.
 node_timezone: Asia/Kolkata
+
+# Whether ub-friend-blue accepts Tailscale DNS (MagicDNS). True is how it is today: Tailscale wrote
+# /etc/resolv.conf (100.100.100.100 only). The dns role refuses false here until another resolver owns
+# that file, or the node could lose name resolution and it is reached only over Tailscale.
+# Apply with: make deploy-dns target=rpi-friend   (CHECK=1 to preview). See docs/DNS-CONFIGURATION.md.
+tailscale_accept_dns: true
+
 # No fan_profile on purpose: there is no fan on this node.

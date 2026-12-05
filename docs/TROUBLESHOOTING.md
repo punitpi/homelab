@@ -15,75 +15,9 @@ This document contains solutions to common issues encountered when running the h
 
 ## DNS and Networking
 
-### Tailscale DNS Conflicts with systemd-resolved
+### Name resolution fails, or Tailscale shows DNS warnings
 
-**Symptom:**
-- Tailscale health check shows DNS errors
-- `/etc/resolv.conf` shows Tailscale DNS (100.100.100.100) but it's commented out
-- DNS resolution is slow or fails intermittently
-- `tailscale status` shows DNS warnings
-
-**Root Cause:**
-Tailscale tries to manage `/etc/resolv.conf` directly, but systemd-resolved on Ubuntu/Debian also wants to manage it. This creates a conflict where:
-1. Tailscale overwrites `/etc/resolv.conf`
-2. systemd-resolved's stub resolver (127.0.0.53) is bypassed
-3. Tailscale DNS fails and falls back to public DNS
-4. MagicDNS doesn't work properly
-
-**Solution:**
-
-The fix is to let systemd-resolved be the primary DNS manager and configure it to use Tailscale DNS as an upstream resolver.
-
-```bash
-# Stop tailscaled
-sudo systemctl stop tailscaled
-
-# Backup current resolv.conf
-sudo cp /etc/resolv.conf /etc/resolv.conf.backup
-
-# Remove Tailscale-managed resolv.conf
-sudo rm /etc/resolv.conf
-
-# Create symlink to systemd-resolved stub
-sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
-
-# Restart systemd-resolved
-sudo systemctl restart systemd-resolved
-
-# Start tailscaled and disable direct resolv.conf management
-sudo systemctl start tailscaled
-sudo tailscale set --accept-dns=false
-
-# Verify the setup
-cat /etc/resolv.conf        # Should show 127.0.0.53
-resolvectl status           # Should show Tailscale DNS in the list
-tailscale status            # Should not show DNS errors
-```
-
-**Verification:**
-
-```bash
-# Check resolv.conf points to systemd-resolved stub
-cat /etc/resolv.conf
-# Should show: nameserver 127.0.0.53
-
-# Test DNS resolution
-nslookup google.com
-nslookup homelab-vpc.tailb99699.ts.net  # Replace with your Tailscale network name
-
-# Check systemd-resolved status
-resolvectl status
-```
-
-**Expected Result:**
-- `/etc/resolv.conf` points to `127.0.0.53` (systemd-resolved stub)
-- systemd-resolved uses Tailscale DNS (100.100.100.100) as primary
-- Fallback to Quad9 (9.9.9.9) or Cloudflare (1.1.1.1) if Tailscale DNS fails
-- No health check errors from Tailscale
-- MagicDNS works properly for `.ts.net` domains
-
-**Prevention:**
-This fix is automatically applied by the bootstrap script on new nodes (version 2025-10-25 and later).
+Run `make check-dns`: it names who owns `/etc/resolv.conf` on each node, whether Tailscale accepts DNS, stale drop-ins and live lookups. How each node is set up, and what to do about a warning, is in [DNS-CONFIGURATION.md](DNS-CONFIGURATION.md). Do not delete `/etc/resolv.conf` or restart `tailscaled` as a first step: on `ub-friend-blue` Tailscale is the node's only resolver, and the node is reached only over Tailscale.
 
 ---
 
@@ -161,10 +95,10 @@ tailscale up --accept-routes
 - Visit Tailscale admin console → Access Controls
 - Ensure nodes can communicate (default should allow all)
 
-4. **Force reconnection:**
+4. **Force reconnection**, only from the node's own console or LAN, never over a Tailscale SSH session (`tailscale down` cuts that session, and `ub-friend-blue` has no one at its console):
 ```bash
 sudo tailscale down
-sudo tailscale up --accept-routes --accept-dns
+sudo tailscale up --accept-routes   # restate the node's other settings too; whether it accepts DNS is per node, see docs/DNS-CONFIGURATION.md
 ```
 
 ---
