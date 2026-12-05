@@ -2,12 +2,13 @@
 
 Complete guide to deploying Traefik reverse proxy with automatic HTTPS using Cloudflare DNS challenge.
 
+> **No authentication layer.** The cloud stack has no SSO or forward auth (removed in issue #13). Each proxied app is protected only by its own login, and the Traefik dashboard is not exposed. Add an auth layer (for example a Traefik `basicAuth` or `forwardAuth` middleware) before enabling the cloud node for real use.
+
 ## Overview
 
 This setup provides:
 -  **Public HTTPS access** to your homelab services via custom domain
 -  **Automatic SSL certificates** from Let's Encrypt (via Cloudflare DNS challenge)
--  **SSO authentication** via Authentik for all services
 -  **Monitoring** with Uptime Kuma
 -  **Secure routing** from cloud VM → Tailscale VPN → RPi services
 
@@ -176,23 +177,9 @@ DOMAIN=yourdomain.com                          # Replace with your actual domain
 ACME_EMAIL=you@example.com                     # Your email for Let's Encrypt
 CF_DNS_API_TOKEN=Qx7sM9dK3nP8hJ2fA5bC1vR6wT4yE0oL  # Cloudflare API token from Step 3
 RPI_HOME_IP=100.x.x.1                      # RPi-Home Tailscale IP from above
-
-# Authentik Configuration (generate strong passwords)
-AUTHENTIK_SECRET_KEY=$(openssl rand -base64 32)
-AUTHENTIK_DB_PASSWORD=$(openssl rand -base64 32)
 ```
 
-4. **Generate Authentik secrets:**
-```bash
-# Generate random secure keys
-openssl rand -base64 32
-# Example output: 8x3mK9jL2pN7vR4wQ5tY6uH1sD0fG3zA
-
-# Copy the output and paste into secrets.env for AUTHENTIK_SECRET_KEY
-# Run again for AUTHENTIK_DB_PASSWORD
-```
-
-5. **Verify no placeholders remain:**
+4. **Verify no placeholders remain:**
 ```bash
 grep "your-" env/secrets.env
 # Should return nothing (no matches)
@@ -205,7 +192,7 @@ grep "yourdomain.com" env/secrets.env
 
 ## Step 5: Deploy Cloud Stack
 
-Now deploy Traefik, Authentik, and Uptime Kuma to your cloud VM.
+Now deploy Traefik and Uptime Kuma to your cloud VM.
 
 1. **Validate configuration:**
 ```bash
@@ -221,7 +208,6 @@ make deploy-cloud
 This will:
 - Copy environment files to cloud-node
 - Deploy Traefik reverse proxy
-- Deploy Authentik SSO (with PostgreSQL + Redis)
 - Deploy Uptime Kuma monitoring
 - Start all services
 
@@ -232,7 +218,7 @@ ssh homelab@cloud-node "watch docker ps"
 
 # Check logs if any issues
 ssh homelab@cloud-node "docker logs traefik"
-ssh homelab@cloud-node "docker logs authentik"
+ssh homelab@cloud-node "docker logs uptime-kuma"
 ```
 
 4. **Wait for services to be ready:**
@@ -243,10 +229,6 @@ ssh homelab@cloud-node "docker ps --format 'table {{.Names}}\t{{.Status}}'"
 # Expected output:
 # NAMES               STATUS
 # traefik             Up X minutes
-# authentik           Up X minutes
-# authentik-worker    Up X minutes
-# authentik-db        Up X minutes
-# authentik-redis     Up X minutes
 # uptime-kuma         Up X minutes
 ```
 
@@ -270,96 +252,20 @@ ssh homelab@cloud-node "docker exec traefik cat /acme/acme.json | jq '.cloudflar
 
 3. **Test HTTPS access:**
 ```bash
-# Test Traefik dashboard
-curl -I https://traefik.yourdomain.com
-# Should return: HTTP/2 200 or HTTP/2 302
-
-# Test Authentik
-curl -I https://auth.yourdomain.com
-# Should return: HTTP/2 200 or HTTP/2 302
-
 # Test a proxied service
 curl -I https://mealie.yourdomain.com
-# Should return: HTTP/2 302 (redirect to Authentik login)
+# Should return: HTTP/2 200 or HTTP/2 302 (Mealie's own login)
 ```
 
 4. **Check certificate in browser:**
-   - Visit: https://traefik.yourdomain.com
+   - Visit: https://status.yourdomain.com
    - Click padlock icon → Certificate details
    - Should show: Issued by "R3" or "E1" (Let's Encrypt)
    - Valid for 90 days (auto-renews at 60 days)
 
 ---
 
-## Step 7: Configure Authentik SSO
-
-Set up Authentik to provide authentication for all services.
-
-1. **Access Authentik setup wizard:**
-   - Visit: https://auth.yourdomain.com/if/flow/initial-setup/
-   - Should see "Welcome to authentik" setup page
-
-2. **Create admin account:**
-   - Email: your-email@example.com
-   - Username: admin
-   - Password: (set a strong password)
-   - Click **Create**
-
-3. **Configure Traefik Forward Auth (for proxy integration):**
-
-   a. **Create Proxy Provider:**
-   - Flows & Stages → Providers → Create → Proxy Provider
-   - Name: `Traefik Forward Auth`
-   - Authorization flow: `default-provider-authorization-implicit-consent`
-   - Type: **Forward auth (single application)**
-   - External host: `https://traefik.yourdomain.com`
-   - Click **Create**
-
-   b. **Create Application:**
-   - Applications → Create
-   - Name: `Traefik`
-   - Slug: `traefik`
-   - Provider: `Traefik Forward Auth`
-   - Click **Create**
-
-   c. **Create Outpost:**
-   - Outposts → Create
-   - Name: `Traefik Outpost`
-   - Type: `Proxy`
-   - Applications: Select `Traefik` application
-   - Click **Create**
-
-4. **Configure applications for each service:**
-
-Repeat for each service (Mealie, Wallos, etc.):
-
-   a. Create Proxy Provider:
-   - Name: `Mealie`
-   - Authorization flow: `default-provider-authorization-implicit-consent`
-   - Type: **Forward auth (single application)**
-   - External host: `https://mealie.yourdomain.com`
-
-   b. Create Application:
-   - Name: `Mealie`
-   - Slug: `mealie`
-   - Provider: Select the provider you just created
-   - Launch URL: `https://mealie.yourdomain.com`
-
-   c. Add to Outpost:
-   - Outposts → Traefik Outpost → Edit
-   - Add new application to the list
-
-5. **Verify authentication works:**
-   - Visit: https://mealie.yourdomain.com
-   - Should redirect to Authentik login
-   - Login with admin credentials
-   - Should redirect back to Mealie
-
-**Detailed Authentik setup:** https://goauthentik.io/integrations/services/traefik/
-
----
-
-## Step 8: Set Up Monitoring
+## Step 7: Set Up Monitoring
 
 Configure Uptime Kuma to monitor all your services.
 
@@ -387,7 +293,7 @@ Configure Uptime Kuma to monitor all your services.
 
 ---
 
-## Step 9: Test Access
+## Step 8: Test Access
 
 Verify everything works from outside your network (without Tailscale).
 
@@ -397,17 +303,17 @@ sudo tailscale down
 ```
 
 2. **Test each service via browser:**
-   - https://traefik.yourdomain.com → Traefik dashboard
-   - https://auth.yourdomain.com → Authentik login
-   - https://mealie.yourdomain.com → Should redirect to Authentik → Mealie
-   - https://wallos.yourdomain.com → Should redirect to Authentik → Wallos
-   - https://pdf.yourdomain.com → Should redirect to Authentik → Sterling PDF
-   - https://search.yourdomain.com → Should redirect to Authentik → SearXNG
-   - https://code.yourdomain.com → Should redirect to Authentik → VS Code Server
-   - https://chat.yourdomain.com → Should redirect to Authentik → Open WebUI
-   - https://books.yourdomain.com → Should redirect to Authentik → Audiobookshelf
-   - https://n8n.yourdomain.com → Should redirect to Authentik → n8n
-   - https://status.yourdomain.com → Uptime Kuma (protected by Authentik)
+   - https://mealie.yourdomain.com → Mealie login
+   - https://wallos.yourdomain.com → Wallos login
+   - https://pdf.yourdomain.com → Sterling PDF
+   - https://search.yourdomain.com → SearXNG
+   - https://code.yourdomain.com → VS Code Server login
+   - https://chat.yourdomain.com → Open WebUI login
+   - https://books.yourdomain.com → Audiobookshelf login
+   - https://n8n.yourdomain.com → n8n login
+   - https://status.yourdomain.com → Uptime Kuma login
+
+   Sterling PDF and SearXNG have no login of their own and are open to the internet until an auth layer is added.
 
 3. **Reconnect to Tailscale:**
 ```bash
@@ -519,34 +425,6 @@ ssh homelab@cloud-node "cat /opt/stacks/cloud/.env | grep RPI_HOME_IP"
 # Should match: ssh homelab@rpi-home "tailscale ip -4"
 ```
 
-### Authentik Login Loop
-
-**Problem:** After logging into Authentik, redirects back to login
-
-**Solutions:**
-
-1. **Check Authentik configuration:**
-```bash
-# View Authentik logs
-ssh homelab@cloud-node "docker logs authentik"
-
-# Common issue: Forward Auth not configured correctly
-# Revisit Step 7 and ensure Outpost is created and running
-```
-
-2. **Verify Authentik outpost:**
-```bash
-# Check Authentik admin panel
-# Visit: https://auth.yourdomain.com/if/admin/#/outpost/outposts
-# Traefik Outpost should show "Healthy" status
-```
-
-3. **Check service configuration:**
-```bash
-# Verify dynamic.yml has authentik middleware
-ssh homelab@cloud-node "cat /opt/stacks/cloud/traefik/config/dynamic.yml | grep -A 5 'authentik:'"
-```
-
 ### Firewall Blocking Ports
 
 **Problem:** Cannot access cloud VM at all
@@ -594,9 +472,6 @@ ssh homelab@cloud-node "cd /opt/stacks/cloud && docker compose pull && docker co
 # Traefik logs
 ssh homelab@cloud-node "docker logs -f traefik"
 
-# Authentik logs
-ssh homelab@cloud-node "docker logs -f authentik"
-
 # All services
 ssh homelab@cloud-node "cd /opt/stacks/cloud && docker compose logs -f"
 ```
@@ -628,12 +503,9 @@ ssh homelab@cloud-node "docker logs -f traefik | grep -i acme"
 
 ## Security Best Practices
 
-1. **Enable 2FA in Authentik:**
-   - Settings → Stages → Create → Authenticator Validation
-   - Add to authentication flow
+1. **Add an authentication layer** in front of the proxied apps (none exists today, see the note at the top).
 
 2. **Use strong passwords:**
-   - Authentik admin account
    - Uptime Kuma admin account
    - Code Server password
 
@@ -658,7 +530,6 @@ ssh homelab@cloud-node "docker logs traefik | grep -i 'error\|fail'"
 
 6. **Backup regularly:**
    - ACME certificates
-   - Authentik database
    - Uptime Kuma configuration
 
 ---
@@ -666,7 +537,7 @@ ssh homelab@cloud-node "docker logs traefik | grep -i 'error\|fail'"
 ## Next Steps
 
 - **Add more services** to dynamic.yml as you deploy them
-- **Configure Authentik groups** for granular access control
+- **Add an authentication layer** (forwardAuth or basicAuth middleware) in front of the proxied apps
 - **Set up email notifications** in Uptime Kuma
 - **Enable Cloudflare WAF rules** for additional security
 - **Configure backup automation** for cloud-node
@@ -676,7 +547,6 @@ ssh homelab@cloud-node "docker logs traefik | grep -i 'error\|fail'"
 ## Additional Resources
 
 - Traefik Documentation: https://doc.traefik.io/traefik/
-- Authentik Documentation: https://goauthentik.io/docs/
 - Cloudflare API Docs: https://developers.cloudflare.com/api/
 - Let's Encrypt: https://letsencrypt.org/docs/
 - Uptime Kuma: https://github.com/louislam/uptime-kuma

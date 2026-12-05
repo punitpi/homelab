@@ -1,6 +1,8 @@
 #  Optional: Adding Cloud Edge Proxy
 
-This guide explains how to add a cloud-based edge proxy (Traefik + Authentik) for public internet access to your services.
+This guide explains how to add a cloud-based edge proxy (Traefik + Uptime Kuma) for public internet access to your services.
+
+> **No authentication layer.** The cloud stack has no SSO or forward auth (removed in issue #13): each proxied app is protected only by its own login, and the Traefik dashboard is not exposed. Add an auth layer (a Traefik `basicAuth` or `forwardAuth` middleware) before enabling the cloud node for real use. The repo's working cloud stack is `stacks/cloud/`; the snippets below are an outline.
 
 ---
 
@@ -54,7 +56,6 @@ This guide explains how to add a cloud-based edge proxy (Traefik + Authentik) fo
               │  (Linode/DO)   │
               │                │
               │  - Traefik     │ ← Reverse proxy (routes traffic)
-              │  - Authentik   │ ← SSO/authentication
               │  - Uptime Kuma │ ← Monitoring
               └────────┬───────┘
                        │
@@ -74,9 +75,8 @@ This guide explains how to add a cloud-based edge proxy (Traefik + Authentik) fo
 1. User visits `freshrss.yourdomain.com`
 2. DNS points to cloud VM public IP
 3. Traefik (on cloud VM) receives request
-4. Authentik authenticates user
-5. Traefik forwards request via Tailscale to RPi-Home
-6. Response flows back through same path
+4. Traefik forwards request via Tailscale to RPi-Home
+5. Response flows back through same path
 
 ---
 
@@ -211,65 +211,6 @@ services:
     networks:
       - proxy
 
-  authentik-server:
-    image: ghcr.io/goauthentik/server:latest
-    container_name: authentik
-    restart: unless-stopped
-    command: server
-    environment:
-      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
-      AUTHENTIK_ERROR_REPORTING__ENABLED: 'false'
-      AUTHENTIK_POSTGRESQL__HOST: authentik-db
-      AUTHENTIK_POSTGRESQL__NAME: authentik
-      AUTHENTIK_POSTGRESQL__USER: authentik
-      AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_DB_PASSWORD}
-    volumes:
-      - authentik_media:/media
-      - authentik_templates:/templates
-    depends_on:
-      - authentik-db
-    networks:
-      - proxy
-    labels:
-      - 'traefik.enable=true'
-      - 'traefik.http.routers.authentik.rule=Host(`auth.${DOMAIN}`)'
-      - 'traefik.http.routers.authentik.entrypoints=websecure'
-      - 'traefik.http.routers.authentik.tls.certresolver=letsencrypt'
-      - 'traefik.http.services.authentik.loadbalancer.server.port=9000'
-
-  authentik-worker:
-    image: ghcr.io/goauthentik/server:latest
-    container_name: authentik-worker
-    restart: unless-stopped
-    command: worker
-    environment:
-      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
-      AUTHENTIK_ERROR_REPORTING__ENABLED: 'false'
-      AUTHENTIK_POSTGRESQL__HOST: authentik-db
-      AUTHENTIK_POSTGRESQL__NAME: authentik
-      AUTHENTIK_POSTGRESQL__USER: authentik
-      AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_DB_PASSWORD}
-    volumes:
-      - authentik_media:/media
-      - authentik_templates:/templates
-    depends_on:
-      - authentik-db
-    networks:
-      - proxy
-
-  authentik-db:
-    image: postgres:15-alpine
-    container_name: authentik-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: authentik
-      POSTGRES_USER: authentik
-      POSTGRES_PASSWORD: ${AUTHENTIK_DB_PASSWORD}
-    volumes:
-      - authentik_db:/var/lib/postgresql/data
-    networks:
-      - proxy
-
   uptime-kuma:
     image: louislam/uptime-kuma:latest
     container_name: uptime-kuma
@@ -287,9 +228,6 @@ services:
 
 volumes:
   traefik_acme:
-  authentik_db:
-  authentik_media:
-  authentik_templates:
   uptime_kuma:
 
 networks:
@@ -357,8 +295,6 @@ http:
       entryPoints:
         - websecure
       service: freshrss-svc
-      middlewares:
-        - authentik
       tls:
         certResolver: letsencrypt
 
@@ -367,8 +303,6 @@ http:
       entryPoints:
         - websecure
       service: mealie-svc
-      middlewares:
-        - authentik
       tls:
         certResolver: letsencrypt
 
@@ -382,16 +316,6 @@ http:
       loadBalancer:
         servers:
           - url: 'http://100.x.x.1:9925' # RPi-Home Tailscale IP
-
-  middlewares:
-    authentik:
-      forwardAuth:
-        address: 'http://authentik:9000/outpost.goauthentik.io/auth/traefik'
-        trustForwardHeader: true
-        authResponseHeaders:
-          - 'X-authentik-username'
-          - 'X-authentik-groups'
-          - 'X-authentik-email'
 ```
 
 ### Step 9: Deploy Cloud Stack
@@ -400,8 +324,6 @@ http:
 # Create secrets
 cat >> env/secrets.env << EOF
 DOMAIN=yourdomain.com
-AUTHENTIK_SECRET_KEY=$(openssl rand -base64 32)
-AUTHENTIK_DB_PASSWORD=$(openssl rand -base64 32)
 EOF
 
 # Deploy to cloud VM
@@ -413,27 +335,14 @@ scp env/secrets.env homelab@cloud-vm:/opt/stacks/cloud/.env
 ssh homelab@cloud-vm "cd /opt/stacks/cloud && docker compose up -d"
 ```
 
-### Step 10: Configure Authentik
-
-1. Visit `https://auth.yourdomain.com`
-2. Complete initial setup wizard
-3. Create admin account
-4. Create application for each service
-5. Create outpost for Traefik
-6. Configure users and groups
-
-**Detailed Authentik setup:** https://goauthentik.io/docs/
-
-### Step 11: Test Access
+### Step 10: Test Access
 
 ```bash
 # Test without Tailscale
 # (Disconnect from Tailscale VPN)
 
-# Should prompt for authentication
+# Should reach the app's own login page
 curl -I https://freshrss.yourdomain.com
-
-# After logging in via browser, service should be accessible
 ```
 
 ---
@@ -458,9 +367,8 @@ sudo ufw allow 51820/udp # Tailscale
 
 ### Authentication
 
-- All services require Authentik login
-- Implement 2FA in Authentik
-- Use strong passwords
+- No SSO or forward auth is configured: add one before exposing anything sensitive
+- Use strong passwords in each app
 - Regular security audits
 
 ### Rate Limiting
@@ -494,9 +402,6 @@ docker compose up -d
 ```bash
 # Traefik logs
 ssh homelab@cloud-vm "docker logs -f traefik"
-
-# Authentik logs
-ssh homelab@cloud-vm "docker logs -f authentik"
 ```
 
 ### Check SSL Certificates
@@ -559,17 +464,6 @@ dig yourdomain.com
 # (5 certificates per domain per week)
 ```
 
-### Authentik not working
-
-```bash
-# Check Authentik logs
-docker logs authentik
-docker logs authentik-worker
-
-# Verify database connection
-docker exec authentik-db psql -U authentik -d authentik -c "SELECT 1;"
-```
-
 ---
 
 ## Alternative: Cloudflare Tunnel
@@ -609,5 +503,4 @@ Only add cloud proxy if you have specific public access requirements.
 **Questions?** Refer to:
 
 - [Traefik Docs](https://doc.traefik.io/traefik/)
-- [Authentik Docs](https://goauthentik.io/docs/)
 - Main [README.md](../README.md)

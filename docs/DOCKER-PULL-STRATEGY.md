@@ -45,7 +45,7 @@ make pull-images
 - Pulls all required images to all nodes in one go
 - Base images (PostgreSQL, Redis) → All nodes
 - App images (Mealie, Wallos, etc.) → RPi nodes
-- Cloud images (Traefik, Authentik, etc.) → Cloud VM
+- Cloud images (Traefik, Uptime Kuma) → Cloud VM
 - Takes ~5-10 minutes depending on internet speed
 - Ensures all future deployments use cached images
 
@@ -82,7 +82,7 @@ Our images come from different registries with different rate limits:
 | Registry | Images | Rate Limits |
 |----------|--------|-------------|
 | Docker Hub | postgres, redis, wallos, frooodle/s-pdf, searxng, traefik | 100-200 pulls/6h |
-| GitHub Container Registry (ghcr.io) | open-webui, authentik | More generous limits |
+| GitHub Container Registry (ghcr.io) | open-webui | More generous limits |
 | LinuxServer.io (lscr.io) | mealie, code-server, audiobookshelf | Separate rate limits |
 
 ## Deployment Workflow
