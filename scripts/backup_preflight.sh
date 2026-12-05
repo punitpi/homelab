@@ -98,7 +98,7 @@ while read -r node; do
         STALE=1
         continue
     fi
-    age_hours=$(((NOW - $(backup_stamp_to_epoch "${newest}")) / 3600))
+    age_hours=$(((NOW - $(backup_set_epoch "${BACKUP_ROOT}/${node}" "${newest}")) / 3600))
     printf '%-16s %-22s %sh (%sd)\n' "${node}" "${newest}" "${age_hours}" $((age_hours / 24))
     if ((age_hours > MAX_AGE_HOURS)); then
         echo "WARNING: ${node} newest backup is ${age_hours}h old, older than the ${MAX_AGE_HOURS}h threshold."

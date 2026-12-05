@@ -111,6 +111,20 @@ backup_latest() {
     if [[ -n "${newest_recorded}" ]]; then echo "${newest_recorded}"; else tail -n 1 <<< "${sets}"; fi
 }
 
+# backup_set_epoch NODE_BASE SET: when a set was completed, as epoch seconds. Prefers the UTC
+# "finished" time in the set's status record, which does not depend on the timezone the folder
+# name was stamped in (each node stamps in its own TZ, so another node's names cannot be read
+# reliably). Sets without a record fall back to the folder name, read in this process's TZ.
+backup_set_epoch() {
+    local finished
+    finished="$(rclone cat "$1/$2/backup-status.json" 2> /dev/null | sed -n 's/.*"finished": *"\([^"]*\)".*/\1/p' | head -n 1)"
+    if [[ "${finished}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+        date -u -d "${finished}" +%s 2> /dev/null || date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "${finished}" +%s
+        return
+    fi
+    backup_stamp_to_epoch "$2"
+}
+
 # backup_stamp_to_epoch YYYY-MM-DD_HH-MM-SS (node local time) -> epoch seconds, GNU or BSD date.
 backup_stamp_to_epoch() {
     local s="$1"
