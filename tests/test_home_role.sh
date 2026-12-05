@@ -116,6 +116,7 @@ vault_stack_secrets:
 EOF
     run_role rpi-home "${ENABLED}" -e "@${SB}/vault.yml"
     assert_eq "${ROLE_RC}" 0 "role succeeds: $(tail -n 5 "${SB}/role.out")"
+    # shellcheck disable=SC2016 # the password deliberately contains a literal $
     verifies homeassistant 'a{{b}}$c%d' || fail "a template-like value is hashed as written"
     verifies zigbee2mqtt '{% raw %}z' || fail "and so is the other"
 }
