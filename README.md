@@ -104,7 +104,7 @@ ansible/          site.yml and roles: common, compose-deploy, rclone-mount, back
   playbooks/      one-off playbooks (DNS, network priority)
 inventory/        hosts.ini, group_vars (all.yml is vault-encrypted)
 env/              common.env, local.env, secrets.env (not in git), rclone-mounts.env
-stacks/           base, apps, cloud compose files; overrides/
+stacks/           base, apps, cloud compose files
 scripts/          bootstrap, validate, backup, restore, health checks
 docs/             guides (see above)
 containers/       reference container configs from the old setup

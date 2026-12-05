@@ -9,7 +9,7 @@ ANSIBLE_PLAYBOOK=ansible-playbook -i inventory/hosts.ini
 # Node resolution (inventory node name or the active node -> SSH address). Recipes never parse the inventory themselves.
 RESOLVE=./scripts/resolve_node.sh
 
-.PHONY: help validate test check install-hooks deploy-fan-control check-fan db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup authentik-logs authentik-status authentik-restart
+.PHONY: help validate test check install-hooks deploy-fan-control check-fan db-bootstrap backup-preflight restore-drill deploy-base deploy-apps deploy-cloud deploy-backup-automation deploy-rclone-mount deploy-all backup-now backup-all restore-latest restore-test watch-backup backup-status backup-log failover check-health check-urls show-resources show-logs update-packages configure-network configure-dns enable-tailscale-dns disable-tailscale-dns reboot-nodes pull-images update-images cleanup
 
 help:
 	@echo "Homelab Management Commands"
@@ -28,7 +28,7 @@ help:
 	@echo "Deployment:"
 	@echo "  make deploy-base              - Deploy base stack (PostgreSQL, Redis) to RPi nodes"
 	@echo "  make deploy-apps              - Deploy applications to specific RPi node"
-	@echo "  make deploy-cloud             - Deploy cloud proxy (Authentik, Uptime Kuma) to cloud-node"
+	@echo "  make deploy-cloud             - Deploy cloud proxy (Traefik, Uptime Kuma) to cloud-node"
 	@echo "  make deploy-backup-automation - Deploy automated backup cron jobs to all nodes"
 	@echo "  make db-bootstrap HOST=<node> - Create or repair app DB roles and databases (Paperless)"
 	@echo "  make backup-preflight HOST=<node> [NODE=<node>] [MAX_AGE_HOURS=26] - Check the backup remote (read-only)"
@@ -68,11 +68,6 @@ help:
 	@echo "  make check-urls               - Check if all service URLs are accessible"
 	@echo "  make show-logs                - Show recent Docker logs from a host"
 	@echo "  make show-resources           - Show resource usage (CPU, memory, disk)"
-	@echo ""
-	@echo "Authentik SSO:"
-	@echo "  make authentik-logs           - View Authentik server logs"
-	@echo "  make authentik-status         - Check Authentik container status"
-	@echo "  make authentik-restart        - Restart Authentik services"
 	@echo ""
 	@echo "Examples:"
 	@echo "  make validate"
@@ -121,7 +116,7 @@ deploy-apps:
 	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "apps" --limit $(target) --ask-vault-pass
 
 deploy-cloud:
-	@echo "Deploying cloud proxy services (Authentik, Uptime Kuma) to cloud-node..."
+	@echo "Deploying cloud proxy services (Traefik, Uptime Kuma) to cloud-node..."
 	@echo "Note: Cloud proxy is optional. Traefik runs on RPi for Tailscale-only HTTPS."
 	$(ANSIBLE_PLAYBOOK) ansible/site.yml --tags "cloud" --limit cloud_nodes --ask-vault-pass
 
@@ -435,10 +430,6 @@ pull-images:
 	@ansible all -i inventory/hosts.ini -m shell -a "docker pull postgres:16-alpine" --ask-vault-pass
 	@ansible all -i inventory/hosts.ini -m shell -a "docker pull redis:7-alpine" --ask-vault-pass
 	@echo ""
-	@echo "Pulling Authentik images to RPi nodes..."
-	@ansible rpi_nodes -i inventory/hosts.ini -m shell -a "docker pull postgres:15-alpine" --ask-vault-pass
-	@ansible rpi_nodes -i inventory/hosts.ini -m shell -a "docker pull ghcr.io/goauthentik/server:2024.10" --ask-vault-pass
-	@echo ""
 	@echo "Pulling app images to primary/standby nodes..."
 	@ansible rpi_nodes -i inventory/hosts.ini -m shell -a "docker pull ghcr.io/mealie-recipes/mealie:latest" --ask-vault-pass
 	@ansible rpi_nodes -i inventory/hosts.ini -m shell -a "docker pull bellamy/wallos:latest" --ask-vault-pass
@@ -451,9 +442,6 @@ pull-images:
 	@echo ""
 	@echo "Pulling cloud images to cloud VM..."
 	@ansible cloud_nodes -i inventory/hosts.ini -m shell -a "docker pull traefik:v3.0" --ask-vault-pass
-	@ansible cloud_nodes -i inventory/hosts.ini -m shell -a "docker pull postgres:15-alpine" --ask-vault-pass
-	@ansible cloud_nodes -i inventory/hosts.ini -m shell -a "docker pull redis:alpine" --ask-vault-pass
-	@ansible cloud_nodes -i inventory/hosts.ini -m shell -a "docker pull ghcr.io/goauthentik/server:latest" --ask-vault-pass
 	@ansible cloud_nodes -i inventory/hosts.ini -m shell -a "docker pull louislam/uptime-kuma:latest" --ask-vault-pass
 	@echo ""
 	@echo "All images pre-pulled successfully"
@@ -486,27 +474,3 @@ update-images:
 	fi
 	@echo ""
 	@echo "Done. Containers are recreated only where a newer image was pulled; 'Running' above means that container's image is unchanged."
-
-# --- Authentik SSO Targets ---
-
-authentik-logs:
-	@HOST=$$($(RESOLVE) --name "$(HOST)" 2>/dev/null || echo rpi-home); \
-	echo "Viewing Authentik logs on $$HOST..."; \
-	ANSIBLE_HOST=$$($(RESOLVE) "$$HOST") || exit 1; \
-	ssh homelab@$$ANSIBLE_HOST "docker logs authentik --tail=100 -f"
-
-authentik-status:
-	@HOST=$$($(RESOLVE) --name "$(HOST)" 2>/dev/null || echo rpi-home); \
-	echo "Checking Authentik status on $$HOST..."; \
-	ANSIBLE_HOST=$$($(RESOLVE) "$$HOST") || exit 1; \
-	echo ""; \
-	echo "=== Authentik Containers ==="; \
-	ssh homelab@$$ANSIBLE_HOST "docker ps --filter 'name=authentik' --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'"
-
-authentik-restart:
-	@HOST=$$($(RESOLVE) --name "$(HOST)" 2>/dev/null || echo rpi-home); \
-	echo "Restarting Authentik services on $$HOST..."; \
-	ANSIBLE_HOST=$$($(RESOLVE) "$$HOST") || exit 1; \
-	ssh homelab@$$ANSIBLE_HOST "docker restart authentik authentik-worker authentik-db authentik-redis"; \
-	echo "Authentik services restarted"
-

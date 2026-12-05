@@ -4,6 +4,13 @@ A brief record of operational changes and infrastructure decisions.
 
 ---
 
+## 05-12-2026
+
+### Removed the remaining Authentik remnants (issue #13)
+Removed the Authentik services, volumes and forward-auth middleware from the cloud stack, the cloud Traefik override file, the `authentik-*` Makefile targets and image pre-pulls, the container templates and the setup guide. The cloud Traefik dashboard router is no longer exposed. The cloud stack now has no auth layer in front of its routes; add one before enabling the cloud node.
+
+---
+
 ## 16-04-2026
 
 ### Deleted audiobooks from B2 (migrated to Filen)
