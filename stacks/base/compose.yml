@@ -78,3 +78,9 @@ networks:
   traefik:
     name: traefik
     driver: bridge
+    # Pinned so the home stack's Traefik route, its UFW rule and Home Assistant's trusted
+    # proxies never depend on an address Docker picked. Changing it makes Compose recreate
+    # the network: roll it out by hand (docs/OPERATIONS.md, "Traefik Network Subnet").
+    ipam:
+      config:
+        - subnet: 172.18.0.0/16
