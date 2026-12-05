@@ -118,4 +118,18 @@ test_archive_folders_are_not_reported_as_nodes() {
     mentions "^rpi-a " || fail "real nodes are still listed"
 }
 
+test_ages_come_from_the_records_utc_time_whatever_zone_the_folder_name_was_stamped_in() {
+    # Two nodes stamp their folders in different zones (Kolkata, Vienna). The reader runs in a third
+    # (New York) with no node environment. Folder names read in the wrong zone would be hours off;
+    # the record's UTC "finished" time is exact.
+    add_remote_backup rpi-india "$(stamp_in_zone Asia/Kolkata 30)" 100 verified "$(utc_hours_ago 30)"
+    add_remote_backup rpi-austria "$(stamp_in_zone Europe/Vienna 20)" 100 verified "$(utc_hours_ago 20)"
+    PREFLIGHT_RC=0
+    env TZ=America/New_York STACKS_PATH="${SB}/no-such-dir" RCLONE_CONFIG="${SB}/rclone.conf" RCLONE_REMOTE_NAME="${REMOTE_NAME}" \
+        bash "${SCRIPTS_DIR}/backup_preflight.sh" > "${SB}/preflight.out" 2>&1 || PREFLIGHT_RC=$?
+    mentions "WARNING.*rpi-india" || fail "30 hours old by the record is stale"
+    ! mentions "WARNING.*rpi-austria" || fail "20 hours old by the record is fresh"
+    mentions "^rpi-austria .* 20h" || fail "the age is the real one: $(grep '^rpi-austria' "${SB}/preflight.out")"
+}
+
 run_tests

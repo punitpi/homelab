@@ -195,16 +195,22 @@ days_ago_stamp() {
     echo "${d}_$2-00-00"
 }
 
-# add_remote_backup NODE_NAME STAMP [BYTES] [verified|legacy]: a backup set folder on the
-# remote holding BYTES bytes of data (default 100). "verified" also stores the status
-# record that a completed run uploads; "legacy" (default) is a set with no record.
+# utc_hours_ago N: an ISO-8601 UTC time N hours ago, as written in a status record.
+utc_hours_ago() {
+    date -u -v-"$1"H +%Y-%m-%dT%H:%M:%SZ 2> /dev/null || date -u -d "$1 hours ago" +%Y-%m-%dT%H:%M:%SZ
+}
+
+# add_remote_backup NODE_NAME STAMP [BYTES] [verified|legacy] [FINISHED_UTC]: a backup set folder
+# on the remote holding BYTES bytes of data (default 100). "verified" also stores the status
+# record that a completed run uploads (with FINISHED_UTC if given); "legacy" (default) is a set
+# with no record.
 add_remote_backup() {
-    local dir="${REMOTE_DIR}/$1/$2" bytes="${3:-100}"
+    local dir="${REMOTE_DIR}/$1/$2" bytes="${3:-100}" finished="${5:-x}"
     mkdir -p "${dir}/appdata"
     head -c "${bytes}" /dev/zero | tr '\0' 'x' > "${dir}/appdata/data.bin"
     if [[ "${4:-legacy}" == verified ]]; then
-        printf '{"node":"%s","result":"success","started":"x","finished":"x","backup":"%s","size_bytes":%s,"object_count":1,"error":null}\n' \
-            "$1" "$2" "${bytes}" > "${dir}/backup-status.json"
+        printf '{"node":"%s","result":"success","started":"x","finished":"%s","backup":"%s","size_bytes":%s,"object_count":1,"error":null}\n' \
+            "$1" "${finished}" "$2" "${bytes}" > "${dir}/backup-status.json"
     fi
 }
 

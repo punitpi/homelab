@@ -53,7 +53,7 @@ BACKUP_PATH="$(backup_node_base "${SOURCE_NODE}")/${LATEST}"
 SIZE_JSON="$(rclone size --json "${BACKUP_PATH}")" || die "cannot read ${BACKUP_PATH}"
 FILES="$(sed -n 's/.*"count":\([0-9]*\).*/\1/p' <<< "${SIZE_JSON}")"
 BYTES="$(sed -n 's/.*"bytes":\([0-9]*\).*/\1/p' <<< "${SIZE_JSON}")"
-AGE_HOURS=$((($(date +%s) - $(backup_stamp_to_epoch "${LATEST}")) / 3600))
+AGE_HOURS=$((($(date +%s) - $(backup_set_epoch "$(backup_node_base "${SOURCE_NODE}")" "${LATEST}")) / 3600))
 echo "BACKUP ${SOURCE_NODE} ${LATEST} age_hours=${AGE_HOURS} size_bytes=${BYTES:-0} files=${FILES:-0}"
 
 [[ "${FILES:-0}" -gt 0 ]] || die "the newest backup (${LATEST}) is empty"
