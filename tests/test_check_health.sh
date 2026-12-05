@@ -528,6 +528,26 @@ test_a_declared_hostname_is_probed_through_traefik() {
     assert_out_has "firewall" "the cause points at the host route and the firewall, not container networks"
 }
 
+test_a_host_networked_service_without_a_declaration_is_reported_as_unchecked() {
+    setup_home_stack
+    cat >> "${SB}/stacks/home/compose.yml" <<'EOF'
+  zigbee2mqtt:
+    image: ghcr.io/koenkk/zigbee2mqtt:2.14.4
+    container_name: zigbee2mqtt
+    network_mode: host
+EOF
+    set_container zigbee2mqtt running
+    run_check
+    assert_eq "${CHECK_RC}" 0 "an undeclared port is reported, not failed"
+    assert_out_has "zigbee2mqtt: host networking and no homelab.health.port label" "the unchecked service is listed with what to add"
+    run_check --list
+    assert_out_has "unchecked" "the derived inventory shows it unchecked too"
+    set_container zigbee2mqtt exited
+    run_check
+    assert_eq "${CHECK_RC}" 1 "its container is still checked"
+    assert_out_has "docker logs --tail 50 zigbee2mqtt" "the stopped container is named"
+}
+
 test_list_prints_the_derived_services_without_probing_anything() {
     setup_node
     run_check --list

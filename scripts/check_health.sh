@@ -176,6 +176,7 @@ http_up() { case "$1" in 2?? | 3?? | 401 | 403) return 0 ;; *) return 1 ;; esac;
 
 PROBLEMS=()
 NOTES=()
+UNCHECKED=()
 ANY_FAILED=0
 
 add_problem() { # service endpoint what cause
@@ -312,7 +313,10 @@ check_service() { # stack service container ports hosts probe
         done
     fi
     [[ "${direct_res}" == - || -z "${port}" ]] || direct_res=":${port} ${direct_res}"
-    [[ "${probe}" != unchecked ]] || direct_res="unchecked"
+    if [[ "${probe}" == unchecked ]]; then
+        direct_res="unchecked"
+        UNCHECKED+=("${service}: host networking and no homelab.health.port label, so only its container is checked. Declare its port (and hostname, if Traefik routes it): see docs/HEALTH-CHECKS.md")
+    fi
     printf '%-6s %-16s %-24s %-18s %-14s %s\n' "${stack}" "${service}" "${state}" "${direct_res}" "${proxy_res}" "${result}"
 }
 
@@ -363,7 +367,8 @@ main() {
     if [[ "${mode}" == list ]]; then
         printf '%-6s %-16s %-24s %-28s %s\n' stack service container ports hostnames
         for row in "${rows[@]}"; do
-            IFS=$'\t' read -r a b c d e <<< "${row}"
+            IFS=$'\t' read -r a b c d e f <<< "${row}"
+            [[ "${f}" != unchecked ]] || d=unchecked
             printf '%-6s %-16s %-24s %-28s %s\n' "${a}" "${b}" "${c}" "${d}" "${e}"
         done
         return 0
@@ -380,6 +385,10 @@ main() {
     [[ ${#skipped[@]} -eq 0 ]] || echo "Skipped: the apps stack (APPS_ENABLED is not true on this node: it runs the base stack only)."
     local note
     for note in ${NOTES[@]+"${NOTES[@]}"}; do echo "Note: ${note}"; done
+    if [[ ${#UNCHECKED[@]} -gt 0 ]]; then
+        echo "Unchecked (reported, not failed):"
+        for note in "${UNCHECKED[@]}"; do echo "  ${note}"; done
+    fi
 
     if [[ ${ANY_FAILED} -eq 1 ]]; then
         echo
