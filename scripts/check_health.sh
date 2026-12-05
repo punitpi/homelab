@@ -204,6 +204,15 @@ check_service() { # stack service container ports hosts probe
     # A routed service is an HTTP app; anything else with a port (a database) gets a TCP connect.
     if [[ -n "${port}" && "${hosts}" != - ]]; then direct_url="http://localhost:${port}/"; fi
 
+    # Where Traefik's route comes from decides what to check when it fails: container labels and
+    # the traefik network for a derived service; a file route to the host for a host-networked one.
+    local route_404="Otherwise check the container is on the traefik network and the router labels (docker logs --tail 50 traefik)"
+    local route_5xx="wrong loadbalancer.server.port label, the container is not on the traefik network, or the app is still starting"
+    if [[ "${probe}" != derived ]]; then
+        route_404="Otherwise check the Traefik file route for ${host} is deployed on this node: a host-networked service has no labels Traefik can read (docker logs --tail 50 traefik)"
+        route_5xx="the file route's backend address or port is wrong, the firewall does not let the traefik network reach port ${port:-?} on the host, or the app is still starting"
+    fi
+
     for ((try = 1; try <= RETRIES; try++)); do
         pending=0
         failed=0
@@ -278,10 +287,10 @@ check_service() { # stack service container ports hosts probe
                     esac
                 elif [[ "${CODE}" == 404 ]]; then
                     pending=1
-                    found+=("${proxy_url%/}|HTTP 404 from Traefik|Traefik has no router for ${host}. If every hostname returns 404, Traefik is too old for this Docker Engine (needs v3.6 or newer: see CLAUDE.md). Otherwise check the container is on the traefik network and the router labels (docker logs --tail 50 traefik)")
+                    found+=("${proxy_url%/}|HTTP 404 from Traefik|Traefik has no router for ${host}. If every hostname returns 404, Traefik is too old for this Docker Engine (needs v3.6 or newer: see CLAUDE.md). ${route_404}")
                 elif [[ "${CODE}" == 502 || "${CODE}" == 503 || "${CODE}" == 504 ]]; then
                     pending=1
-                    found+=("${proxy_url%/}|HTTP ${CODE} from Traefik|Traefik matched the router but cannot reach the app: wrong loadbalancer.server.port label, the container is not on the traefik network, or the app is still starting")
+                    found+=("${proxy_url%/}|HTTP ${CODE} from Traefik|Traefik matched the router but cannot reach the app: ${route_5xx}")
                 elif ! http_up "${CODE}"; then
                     failed=1
                     found+=("${proxy_url%/}|unexpected HTTP ${CODE}|The app answers through Traefik but with an error. docker logs --tail 50 ${container}")

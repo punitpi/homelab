@@ -512,6 +512,22 @@ test_a_declared_port_without_a_hostname_gets_a_tcp_connect() {
     assert_out_has "matter-server: 127.0.0.1:${CLOSED_PORT}" "the failing service and its port are named"
 }
 
+test_a_declared_hostname_is_probed_through_traefik() {
+    setup_home_stack
+    run_check
+    assert_eq "$(curl_calls "${URL_HA_PROXY}")" 1 "the declared hostname is probed though no traefik label exists"
+    respond "${URL_HA_PROXY}" 404:0
+    run_check
+    assert_eq "${CHECK_RC}" 1 "a 404 through Traefik fails the run"
+    assert_out_has "homeassistant: https://ha.example.test: HTTP 404 from Traefik" "the service, hostname and Traefik are named"
+    assert_out_has "file route" "the cause fits a service routed by a Traefik file route, not labels"
+    respond "${URL_HA_PROXY}" 502:0
+    run_check
+    assert_eq "${CHECK_RC}" 1 "a 502 through Traefik fails the run"
+    assert_out_has "homeassistant: https://ha.example.test: HTTP 502 from Traefik" "the service, hostname and Traefik are named"
+    assert_out_has "firewall" "the cause points at the host route and the firewall, not container networks"
+}
+
 test_list_prints_the_derived_services_without_probing_anything() {
     setup_node
     run_check --list
