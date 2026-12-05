@@ -28,10 +28,15 @@ DOLLAR='$'
 DOMAIN_REF="${DOLLAR}{DOMAIN}" # how compose files write the domain in a router rule
 
 # Reads one compose file and prints one tab-separated record per service:
-#   svc STACK SERVICE CONTAINER PORTS HOSTS      (PORTS: ip:port,...  HOSTS: names,...  "-" if none)
+#   svc STACK SERVICE CONTAINER PORTS HOSTS PROBE (PORTS: ip:port,...  HOSTS: names,...  "-" if none;
+#                                                  PROBE: derived, declared or unchecked)
 #   warn MESSAGE                                  (something it could not read)
 # Understands what these files use: list or map labels, short or long port syntax. Only labels
 # of services with traefik.enable=true yield hostnames (Traefik runs with exposedbydefault=false).
+# A service with network_mode: host has no published ports to derive from (Docker discards
+# them), so its probe comes from its own labels instead: homelab.health.port (probed directly)
+# and, optionally, homelab.health.host (probed through Traefik). PROBE is "declared" when the
+# port label is there and "unchecked" when it is not.
 # POSIX awk only: the nodes have mawk or gawk.
 read -r -d '' PARSER <<'AWK'
 function unq(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); if (s ~ /^".*"$/ || s ~ /^\047.*\047$/) s = substr(s, 2, length(s) - 2); return s }
@@ -52,6 +57,8 @@ function flushlong() {
 }
 function label(key, val,    s, inner, h) {
     if (key == "traefik.enable") { enabled = (val == "true"); return }
+    if (key == "homelab.health.port") { hport = val; return }
+    if (key == "homelab.health.host") { hhost = val; return }
     if (key ~ /^traefik\.http\.routers\.[^.]+\.rule$/) {
         s = val
         while (match(s, /Host\([^)]*\)/)) {
@@ -65,11 +72,21 @@ function label(key, val,    s, inner, h) {
         }
     }
 }
-function flush() {
+function flush(    probe) {
     if (name == "") return
     flushlong()
+    probe = "derived"
+    if (!enabled) hosts = ""
+    if (netmode == "host") {
+        ports = ""
+        if (hport != "") addport("127.0.0.1", hport)
+        probe = (ports == "" ? "unchecked" : "declared")
+        if (hhost != "") hosts = hhost
+    } else if (hport != "" || hhost != "") {
+        warn = warn sprintf("warn\t%s/%s: homelab.health.* labels are read only for network_mode: host services; they are ignored here\n", stack, name)
+    }
     printf "%s", warn
-    printf "svc\t%s\t%s\t%s\t%s\t%s\n", stack, name, (cname == "" ? stack "-" name "-1" : cname), (ports == "" ? "-" : ports), (enabled && hosts != "" ? hosts : "-")
+    printf "svc\t%s\t%s\t%s\t%s\t%s\t%s\n", stack, name, (cname == "" ? stack "-" name "-1" : cname), (ports == "" ? "-" : ports), (hosts != "" ? hosts : "-"), probe
     name = ""
 }
 {
@@ -82,6 +99,7 @@ function flush() {
     if (ind == 2 && t ~ /^[A-Za-z0-9._-]+:[ \t]*$/) {
         flush(); name = t; sub(/:.*$/, "", name)
         cname = ""; ports = ""; hosts = ""; enabled = 0; warn = ""; sect = ""; lp_pub = ""; lp_ip = ""
+        netmode = ""; hport = ""; hhost = ""
         next
     }
     if (name == "") next
@@ -89,6 +107,7 @@ function flush() {
         flushlong()
         sect = t; sub(/:.*$/, "", sect)
         if (sect == "container_name") { cname = t; sub(/^[^:]*:/, "", cname); cname = unq(cname) }
+        else if (sect == "network_mode") { netmode = t; sub(/^[^:]*:/, "", netmode); netmode = unq(netmode) }
         next
     }
     if (sect == "ports") {
@@ -163,8 +182,8 @@ add_problem() { # service endpoint what cause
     PROBLEMS+=("$(printf '%s\t%s\t%s\t%s' "$1" "$2" "$3" "$4")")
 }
 
-check_service() { # stack service container ports hosts
-    local stack="$1" service="$2" container="$3" ports="$4" hosts="$5"
+check_service() { # stack service container ports hosts probe
+    local stack="$1" service="$2" container="$3" ports="$4" hosts="$5" probe="$6"
     local port="" domain host="" proxy_url="" direct_url="" try
     local state direct_res proxy_res pending failed
     local -a found=()
@@ -284,6 +303,7 @@ check_service() { # stack service container ports hosts
         done
     fi
     [[ "${direct_res}" == - || -z "${port}" ]] || direct_res=":${port} ${direct_res}"
+    [[ "${probe}" != unchecked ]] || direct_res="unchecked"
     printf '%-6s %-16s %-24s %-18s %-14s %s\n' "${stack}" "${service}" "${state}" "${direct_res}" "${proxy_res}" "${result}"
 }
 
@@ -310,16 +330,16 @@ main() {
         return 2
     }
 
-    local stack skipped=() rows=() records kind a b c d e
+    local stack skipped=() rows=() records kind a b c d e f
     while IFS= read -r stack; do
         if [[ "${stack}" == apps ]] && ! apps_enabled; then
             skipped+=("apps")
             continue
         fi
         records="$(awk -v stack="${stack}" "${PARSER}" "${STACKS_PATH}/${stack}/compose.yml")"
-        while IFS=$'\t' read -r kind a b c d e; do
+        while IFS=$'\t' read -r kind a b c d e f; do
             case "${kind}" in
-                svc) rows+=("$(printf '%s\t%s\t%s\t%s\t%s' "${a}" "${b}" "${c}" "${d}" "${e}")") ;;
+                svc) rows+=("$(printf '%s\t%s\t%s\t%s\t%s\t%s' "${a}" "${b}" "${c}" "${d}" "${e}" "${f}")") ;;
                 warn) echo "WARNING: ${a}" >&2 ;;
             esac
         done <<< "${records}"
@@ -343,8 +363,8 @@ main() {
     printf '%-6s %-16s %-24s %-18s %-14s %s\n' Stack Service Container Direct Traefik Result
     printf '%-6s %-16s %-24s %-18s %-14s %s\n' ----- ------- --------- ------ ------- ------
     for row in "${rows[@]}"; do
-        IFS=$'\t' read -r a b c d e <<< "${row}"
-        check_service "${a}" "${b}" "${c}" "${d}" "${e}"
+        IFS=$'\t' read -r a b c d e f <<< "${row}"
+        check_service "${a}" "${b}" "${c}" "${d}" "${e}" "${f}"
     done
 
     echo
