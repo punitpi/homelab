@@ -32,6 +32,17 @@ make check-health HOST=rpi-home    # one node (make check-urls is the same check
 ssh homelab@merry "docker ps --format 'table {{.Names}}\t{{.Status}}'"
 ```
 
+The check derives each service's probes from its compose file: published ports and Traefik router labels. A service on host networking (`network_mode: host`, as in the home stack) has neither, so it declares them in labels that only the health check reads:
+
+```yaml
+    network_mode: host
+    labels:
+      - "homelab.health.port=8123"           # probed on 127.0.0.1: HTTP if a host is declared, else TCP
+      - "homelab.health.host=ha.${DOMAIN}"   # optional: probed through this node's Traefik
+```
+
+A host-networked service without `homelab.health.port` is listed as `unchecked` (its container is still checked). Details: `docs/HEALTH-CHECKS.md`, "Host-networked services".
+
 ### Viewing Logs
 
 ```bash

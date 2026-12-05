@@ -456,6 +456,115 @@ EOF
     assert_out_has "WARNING" "the unreadable port is called out"
 }
 
+# --- Host-networked services: declared probe labels ---
+
+URL_HA_DIRECT="http://localhost:18123/"
+URL_HA_PROXY="https://ha.example.test/"
+
+# setup_home_stack: a healthy node plus a home stack whose host-networked services declare
+# their probes the way the real one does: Home Assistant a port and a hostname (routed by a
+# Traefik file route, so no traefik labels), the Matter server a port only.
+setup_home_stack() {
+    setup_node
+    mkdir -p "${SB}/stacks/home"
+    cat > "${SB}/stacks/home/compose.yml" <<EOF
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.12.1
+    container_name: homeassistant
+    network_mode: host
+    labels:
+      - "homelab.health.port=18123"
+      - "homelab.health.host=ha.\${DOMAIN}"
+  matter-server:
+    image: ghcr.io/matter-js/matterjs-server:1.6.1
+    container_name: matter-server
+    network_mode: "host"
+    labels:
+      homelab.health.port: "${LISTEN_PORT}"
+EOF
+    set_container homeassistant running
+    set_container matter-server running
+    respond "${URL_HA_DIRECT}" 200:0
+    respond "${URL_HA_PROXY}" 200:0
+}
+
+test_a_host_networked_service_is_probed_on_its_declared_port() {
+    setup_home_stack
+    run_check
+    assert_eq "${CHECK_RC}" 0 "everything is up"
+    assert_eq "$(curl_calls "${URL_HA_DIRECT}")" 1 "the declared port is probed over HTTP (a hostname is declared)"
+    respond "${URL_HA_DIRECT}" 000:7
+    run_check
+    assert_eq "${CHECK_RC}" 1 "a dead declared port fails the run"
+    assert_out_has "homeassistant: http://localhost:18123" "the failing service and its declared port are named"
+}
+
+test_a_declared_port_without_a_hostname_gets_a_tcp_connect() {
+    setup_home_stack
+    run_check
+    assert_eq "${CHECK_RC}" 0 "the Matter server's port accepts connections"
+    assert_eq "$(curl_calls "http://localhost:${LISTEN_PORT}/")" 0 "no hostname declared, so never probed with HTTP"
+    closed_port
+    sed -i.bak "s/\"${LISTEN_PORT}\"/\"${CLOSED_PORT}\"/" "${SB}/stacks/home/compose.yml"
+    run_check
+    assert_eq "${CHECK_RC}" 1 "a closed declared port fails the run"
+    assert_out_has "matter-server: 127.0.0.1:${CLOSED_PORT}" "the failing service and its port are named"
+}
+
+test_a_declared_hostname_is_probed_through_traefik() {
+    setup_home_stack
+    run_check
+    assert_eq "$(curl_calls "${URL_HA_PROXY}")" 1 "the declared hostname is probed though no traefik label exists"
+    respond "${URL_HA_PROXY}" 404:0
+    run_check
+    assert_eq "${CHECK_RC}" 1 "a 404 through Traefik fails the run"
+    assert_out_has "homeassistant: https://ha.example.test: HTTP 404 from Traefik" "the service, hostname and Traefik are named"
+    assert_out_has "file route" "the cause fits a service routed by a Traefik file route, not labels"
+    respond "${URL_HA_PROXY}" 502:0
+    run_check
+    assert_eq "${CHECK_RC}" 1 "a 502 through Traefik fails the run"
+    assert_out_has "homeassistant: https://ha.example.test: HTTP 502 from Traefik" "the service, hostname and Traefik are named"
+    assert_out_has "firewall" "the cause points at the host route and the firewall, not container networks"
+}
+
+test_a_host_networked_service_without_a_declaration_is_reported_as_unchecked() {
+    setup_home_stack
+    cat >> "${SB}/stacks/home/compose.yml" <<'EOF'
+  zigbee2mqtt:
+    image: ghcr.io/koenkk/zigbee2mqtt:2.14.4
+    container_name: zigbee2mqtt
+    network_mode: host
+EOF
+    set_container zigbee2mqtt running
+    run_check
+    assert_eq "${CHECK_RC}" 0 "an undeclared port is reported, not failed"
+    assert_out_has "zigbee2mqtt: host networking and no homelab.health.port label" "the unchecked service is listed with what to add"
+    run_check --list
+    assert_out_has "unchecked" "the derived inventory shows it unchecked too"
+    set_container zigbee2mqtt exited
+    run_check
+    assert_eq "${CHECK_RC}" 1 "its container is still checked"
+    assert_out_has "docker logs --tail 50 zigbee2mqtt" "the stopped container is named"
+}
+
+test_probe_labels_on_a_service_with_published_ports_are_flagged_and_change_nothing() {
+    setup_node
+    cat >> "${SB}/stacks/apps/compose.yml" <<'EOF'
+  bridged:
+    image: example/bridged
+    container_name: bridged
+    ports:
+      - "0.0.0.0:19998:80"
+    labels:
+      - "homelab.health.port=19997"
+EOF
+    set_container bridged running
+    run_check
+    assert_out_has "WARNING: apps/bridged: homelab.health.* labels are read only for network_mode: host" "the ignored label is called out"
+    assert_out_has ":19998" "the published port is still the probe"
+}
+
 test_list_prints_the_derived_services_without_probing_anything() {
     setup_node
     run_check --list
