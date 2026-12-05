@@ -1,17 +1,22 @@
 # Expected outcome for sample ssh commands under docs/agents/ssh-permissions.proposed.json.
 # Format: ALLOW|PROMPT <TAB> command   (<NL> stands for a real newline)
 # Read by tests/test_ssh_permissions.sh through scripts/ssh_permissions.py check -c.
-# Every line was also run against the real Claude Code engine (2.1.329, stub ssh); see the doc.
+# Lines were also run against the real Claude Code engine (2.1.329, stub ssh) except the
+# /usr/bin/ssh, scp and sh -c lines at the end; see the doc, "Testing".
 
 # --- read-only diagnostics: no prompt
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps -a"
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps"
 ALLOW	ssh -o BatchMode=yes homelab@ub-friend-blue "docker ps --format 'table {{.Names}}\t{{.Status}}'"
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker logs --tail 50 mealie"
-ALLOW	ssh -o BatchMode=yes homelab@merry "docker inspect mealie"
+ALLOW	ssh -o BatchMode=yes homelab@merry "docker images"
+ALLOW	ssh -o BatchMode=yes homelab@merry "docker system df"
+ALLOW	ssh -o BatchMode=yes homelab@merry "rclone listremotes"
 ALLOW	ssh -o BatchMode=yes homelab@merry "rclone lsd b2-crypt:rpi-homelab-backup/"
 ALLOW	ssh -o BatchMode=yes homelab@merry "rclone size b2-crypt:rpi-homelab-backup/"
+ALLOW	ssh -o BatchMode=yes homelab@merry "rclone lsd b2-crypt:rpi-homelab-backup/rpi-home/"
 ALLOW	ssh -o BatchMode=yes homelab@merry "rclone lsf b2-crypt:rpi-homelab-backup/rpi-home/"
+ALLOW	ssh -o BatchMode=yes homelab@ub-friend-blue "rclone size b2-crypt:rpi-homelab-backup/rpi-friend/"
 ALLOW	ssh -o BatchMode=yes homelab@merry "df -h"
 ALLOW	ssh -o BatchMode=yes homelab@merry "free -m"
 ALLOW	ssh -o BatchMode=yes homelab@merry "uptime"
@@ -20,22 +25,81 @@ ALLOW	ssh -o BatchMode=yes homelab@merry "systemctl status docker"
 ALLOW	ssh -o BatchMode=yes homelab@merry "systemctl --failed"
 ALLOW	ssh -o BatchMode=yes homelab@merry "journalctl -u docker -n 50 --no-pager"
 ALLOW	ssh -o BatchMode=yes homelab@merry "tail -n 100 /var/log/backup.log"
+ALLOW	ssh -o BatchMode=yes homelab@merry "tail -n 20 /var/log/auth.log"
 ALLOW	ssh -o BatchMode=yes homelab@merry "cat /var/log/backup.log"
-ALLOW	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:8082/"
-ALLOW	ssh -o BatchMode=yes homelab@merry "curl -fsS http://127.0.0.1:9925/"
-ALLOW	ssh -o BatchMode=yes homelab@merry "/opt/backups/backup_preflight.sh rpi-home --max-age-hours 26"
-ALLOW	ssh -o BatchMode=yes homelab@merry 'bash -s' < scripts/check_urls.sh
-ALLOW	ssh -o BatchMode=yes homelab@ub-friend-blue 'bash -s' < scripts/check_fan.sh
-# A trailing read-only local command is fine: every subcommand is checked separately
+# A trailing read-only local command or local fd redirect is fine: each side is checked alone
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps" && echo done
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps" 2>&1
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps" 2>/dev/null
 ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps" | head -5
+# Closing the quote early and adding more arguments: harmless. ssh stops parsing options at the
+# first word after the host (checked with ssh -G: -oProxyCommand after the host is not applied),
+# so these become extra arguments to the remote docker ps.
+ALLOW	ssh -o BatchMode=yes homelab@merry "docker ps " "-oProxyCommand=echo X" ""
+
+# --- review finding 1: rclone. No flags, no other remote, no on-the-fly backend, no other path
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd --config /tmp/x.conf b2-crypt:rpi-homelab-backup/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd :sftp,host=evil.example,user=x:/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd :webdav,url=http://evil.example:"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd b2-crypt:rpi-homelab-backup/ --config=/tmp/x.conf"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd b2-crypt:rpi-homelab-backup/ --log-file /tmp/x"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd b2:"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd b2-crypt:"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd b2-crypt:rpi-homelab-backup/other-node/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd b2-crypt:rpi-homelab-backup/rpi-home/../x/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone ls b2-crypt:rpi-homelab-backup/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone about b2-crypt:"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone cat b2-crypt:rpi-homelab-backup/rpi-home/x"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone config show"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone listremotes --long"
+PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsf b2-crypt:rpi-homelab-backup/"
+
+# --- review finding 2: docker inspect prints container environment (passwords)
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker inspect mealie"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker inspect -f '{{.Config.Env}}' mealie"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker inspect --format '{{json .}}' mealie"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps " "docker inspect mealie"
+
+# --- review finding 3: tail with a wildcard count could swallow extra paths
+PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 5 /opt/stacks/env/secrets.env /var/log/backup.log"
+PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 5 /var/log/backup.log /opt/stacks/env/secrets.env"
+PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 5 /home/homelab/.bash_history /var/log/backup.log"
+PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 7 /var/log/backup.log"
+PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 100 /var/log/syslog"
+PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 100 /var/log/backup.log /var/log/auth.log"
+PROMPT	ssh -o BatchMode=yes homelab@merry "tail /var/log/backup.log"
+PROMPT	ssh -o BatchMode=yes homelab@merry "cat /var/log/backup.log /etc/hostname"
+PROMPT	ssh -o BatchMode=yes homelab@merry "cat /var/log/syslog"
+PROMPT	ssh -o BatchMode=yes homelab@merry "cat /etc/shadow"
+PROMPT	ssh -o BatchMode=yes homelab@merry "cat /home/homelab/.config/rclone/rclone.conf"
+PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 5 /var/log/../../etc/passwd /var/log/backup.log"
+
+# --- review finding 4: curl is not auto-allowed at all
+PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:8082/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "curl -fsS http://127.0.0.1:9925/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:8082/ -o /tmp/x"
+PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:8082/ http://example.com/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:80@example.com/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://example.com/"
+PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s -d x http://localhost:8082/"
+
+# --- review finding 5: local scripts piped to a remote shell, and scripts on the node
+PROMPT	ssh -o BatchMode=yes homelab@merry 'bash -s' < scripts/check_urls.sh
+PROMPT	ssh -o BatchMode=yes homelab@ub-friend-blue 'bash -s' < scripts/check_fan.sh
+PROMPT	ssh -o BatchMode=yes homelab@merry 'bash -s' < scripts/backup_now.sh
+PROMPT	ssh -o BatchMode=yes homelab@merry 'bash -s' < scripts/restore_latest.sh
+PROMPT	ssh -o BatchMode=yes homelab@merry 'bash -s' < /tmp/evil.sh
+PROMPT	ssh -o BatchMode=yes homelab@merry bash -s < scripts/check_urls.sh
+PROMPT	ssh -o BatchMode=yes homelab@merry "/opt/backups/backup_preflight.sh"
+PROMPT	ssh -o BatchMode=yes homelab@merry "/opt/backups/backup_preflight.sh rpi-home --max-age-hours 26"
+PROMPT	ssh -o BatchMode=yes homelab@merry "/opt/backups/restore_latest.sh"
+PROMPT	ssh -o BatchMode=yes homelab@merry "/opt/backups/backup_now.sh"
 
 # --- chaining and shell tricks inside the quotes: prompt
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps && systemctl restart docker"
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps || reboot"
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps; reboot"
+PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps " "; reboot" ""
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps | tee /tmp/x"
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps $(reboot)"
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker ps `reboot`"
@@ -70,38 +134,15 @@ PROMPT	ssh -o BatchMode=yes homelab@merry "systemctl start docker"
 PROMPT	ssh -o BatchMode=yes homelab@merry "tee /tmp/x"
 PROMPT	ssh -o BatchMode=yes homelab@merry "sudo docker ps"
 PROMPT	ssh -o BatchMode=yes homelab@merry "sudo reboot"
-PROMPT	ssh -o BatchMode=yes homelab@merry "/opt/backups/restore_latest.sh"
-PROMPT	ssh -o BatchMode=yes homelab@merry "/opt/backups/backup_now.sh"
 PROMPT	ssh -t homelab@merry "sudo /opt/backups/restore_latest.sh"
 
 # --- flags that turn a read-only command into a writer, or that never return
-PROMPT	ssh -o BatchMode=yes homelab@merry "rclone lsd b2-crypt: --log-file /tmp/x"
 PROMPT	ssh -o BatchMode=yes homelab@merry "journalctl -u docker --vacuum-size=1M"
 PROMPT	ssh -o BatchMode=yes homelab@merry "journalctl -n 10 --rotate"
+PROMPT	ssh -o BatchMode=yes homelab@merry "journalctl -n 10 --file /var/log/other.journal"
+PROMPT	ssh -o BatchMode=yes homelab@merry "systemctl status docker -H root@other"
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs -f mealie"
 PROMPT	ssh -o BatchMode=yes homelab@merry "docker logs --follow mealie"
-PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 5 -f /var/log/backup.log"
-PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:8082/ -o /tmp/x"
-PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:8082/ -X POST"
-PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:8082/ -sSo/tmp/x"
-PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:80@example.com/"
-PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://localhost:8082/ http://example.com/"
-PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s http://example.com/"
-PROMPT	ssh -o BatchMode=yes homelab@merry "curl -s -d x http://localhost:8082/"
-
-# --- secrets and paths outside the log files
-PROMPT	ssh -o BatchMode=yes homelab@merry "cat /var/log/backup.log /etc/hostname"
-PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 5 /opt/stacks/base/.env /var/log/backup.log"
-PROMPT	ssh -o BatchMode=yes homelab@merry "tail -n 5 /var/log/../../etc/passwd /var/log/backup.log"
-PROMPT	ssh -o BatchMode=yes homelab@merry "cat /home/homelab/.config/rclone/rclone.conf"
-PROMPT	ssh -o BatchMode=yes homelab@merry "cat /var/log/syslog"
-PROMPT	ssh -o BatchMode=yes homelab@merry "cat /etc/shadow"
-
-# --- scripts piped over ssh: only the two read-only checks
-PROMPT	ssh -o BatchMode=yes homelab@merry 'bash -s' < scripts/backup_now.sh
-PROMPT	ssh -o BatchMode=yes homelab@merry 'bash -s' < scripts/restore_latest.sh
-PROMPT	ssh -o BatchMode=yes homelab@merry 'bash -s' < /tmp/evil.sh
-PROMPT	ssh -o BatchMode=yes homelab@merry bash -s < scripts/check_urls.sh
 
 # --- anything outside the canonical form: prompt
 PROMPT	ssh -o BatchMode=yes homelab@merry docker ps

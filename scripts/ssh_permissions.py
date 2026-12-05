@@ -32,22 +32,21 @@ PREFIX = "ssh -o BatchMode=yes homelab@{host}"
 #   exact  only the command as written          "docker version"
 #   args   the command plus arguments           "docker logs *"
 #   both   both of the above
-#   full   the text is already a complete pattern with its own wildcards
+# The only wildcards are a trailing " *" on the read-only subcommands below. Anything whose
+# arguments could name another file, backend, URL or config is listed as exact text instead.
+NODE_DIRS = ["rpi-home", "rpi-friend"]  # inventory node names: backups live in <remote>/<node>/
+BACKUP_ROOT = "b2-crypt:rpi-homelab-backup/"
+TAIL_COUNTS = [20, 50, 100, 200, 500]
+
 REMOTE_ALLOW = [
     ("docker ps", "both"),
     ("docker images", "both"),
     ("docker logs", "args"),
-    ("docker inspect", "args"),
     ("docker stats --no-stream", "both"),
-    ("docker system df", "both"),
-    ("docker volume ls", "both"),
-    ("docker network ls", "both"),
+    ("docker system df", "exact"),
+    ("docker volume ls", "exact"),
+    ("docker network ls", "exact"),
     ("docker version", "exact"),
-    ("rclone lsd", "args"),
-    ("rclone lsf", "args"),
-    ("rclone ls", "args"),
-    ("rclone size", "args"),
-    ("rclone about", "args"),
     ("rclone listremotes", "exact"),
     ("df", "both"),
     ("free", "both"),
@@ -64,27 +63,28 @@ REMOTE_ALLOW = [
     ("journalctl -n", "args"),
     ("journalctl --since", "args"),
     ("journalctl --no-pager", "args"),
-    ("tail -n * /var/log/backup.log", "full"),
-    ("tail -n * /var/log/auth.log", "full"),
-    ("cat /var/log/backup.log", "full"),
-    ("curl -s http://localhost:*", "full"),
-    ("curl -sS http://localhost:*", "full"),
-    ("curl -fsS http://localhost:*", "full"),
-    ("curl -s http://127.0.0.1:*", "full"),
-    ("curl -sS http://127.0.0.1:*", "full"),
-    ("curl -fsS http://127.0.0.1:*", "full"),
-    ("/opt/backups/backup_preflight.sh", "both"),
+    ("cat /var/log/backup.log", "exact"),
 ]
+# rclone listings: exact remote paths only (no flags, no other remote, no on-the-fly backend).
+for _cmd in ("lsd", "size"):
+    REMOTE_ALLOW.append((f"rclone {_cmd} {BACKUP_ROOT}", "exact"))
+for _node in NODE_DIRS:
+    for _cmd in ("lsd", "lsf", "size"):
+        REMOTE_ALLOW.append((f"rclone {_cmd} {BACKUP_ROOT}{_node}/", "exact"))
+# tail: a fixed count and one fixed file, so nothing can be inserted before the path.
+for _log in ("backup.log", "auth.log"):
+    for _n in TAIL_COUNTS:
+        REMOTE_ALLOW.append((f"tail -n {_n} /var/log/{_log}", "exact"))
 
-# The repo's own read-only check scripts, fed to a remote shell on stdin. Exact text only, so
-# a different script after the < redirect prompts.
-SCRIPT_ALLOW = ["scripts/check_fan.sh", "scripts/check_urls.sh"]
+# Deliberately NOT allowed (they prompt): piping a local script into 'bash -s', and running
+# /opt/backups/*.sh. The script text is not pinned by the rule and /opt/backups is owned by the
+# homelab user, so either could be changed first. See docs/agents/ssh-permissions.md.
 
 # Guards: ask rules, which win over allow rules. Each is a pattern for any ssh command.
 # Why each exists is in docs/agents/ssh-permissions.md.
 ASK_GUARDS = [
     # Shell metacharacters. A "*" in an allow rule matches them even inside the quotes (verified),
-    # so any ssh command containing one prompts. Side effect: local pipes and 2>&1 prompt too.
+    # so any ssh command containing one prompts.
     "ssh *;*",
     "ssh *&*",
     "ssh *|*",
@@ -94,6 +94,8 @@ ASK_GUARDS = [
     # Privilege escalation, defence in depth (no allow rule starts with these).
     "ssh *sudo*",
     "ssh *doas*",
+    # docker inspect prints container environment (DB passwords): never auto-allowed.
+    "ssh *docker inspect*",
     # Secret-bearing and sensitive paths, and traversal out of /var/log.
     "ssh *.env*",
     "ssh *secret*",
@@ -105,8 +107,15 @@ ASK_GUARDS = [
     # Commands that never return, which would hang the session.
     "ssh * -f *",
     "ssh *--follow*",
-    # Write- or state-changing flags on otherwise read-only commands.
+    # Write- or state-changing flags on otherwise read-only commands, and pointing a command at
+    # another host or another journal.
     "ssh *--log-file*",
+    "ssh *systemctl* -H*",
+    "ssh *systemctl*--host*",
+    "ssh *journalctl* -D*",
+    "ssh *journalctl*--directory*",
+    "ssh *journalctl*--file*",
+    "ssh *journalctl*--root*",
     "ssh *journalctl*--vacuum*",
     "ssh *journalctl*--rotate*",
     "ssh *journalctl*--flush*",
@@ -114,10 +123,6 @@ ASK_GUARDS = [
     "ssh *journalctl*--setup-keys*",
     "ssh *journalctl*--relinquish*",
     "ssh *journalctl*--update-catalog*",
-    # curl: only the first URL, and no option after it (output files, POST bodies, config files).
-    "ssh *curl *@*",
-    "ssh *curl *://*://*",
-    "ssh *curl * http://* -*",
 ]
 
 
@@ -130,10 +135,6 @@ def generate():
                 allow.append(f'{pre} "{text}"')
             if mode in ("args", "both"):
                 allow.append(f'{pre} "{text} *"')
-            if mode == "full":
-                allow.append(f'{pre} "{text}"')
-        for script in SCRIPT_ALLOW:
-            allow.append(f"{pre} 'bash -s' < {script}")
     return {
         "permissions": {
             "allow": [f"Bash({r})" for r in allow],

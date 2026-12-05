@@ -36,6 +36,28 @@ assert all(r.startswith("Bash(ssh ") for r in perm["ask"]), "guards must be ssh-
 EOF
 }
 
+test_the_only_wildcards_in_allow_rules_are_trailing_stars_on_read_only_subcommands() {
+    python3 - "${PROPOSED}" << 'EOF' || fail "an allow rule has a wildcard outside the reviewed list"
+import json, re, sys
+perm = json.load(open(sys.argv[1]))["permissions"]
+reviewed = {  # remote command prefixes that may end in " *" (args after the subcommand)
+    "docker ps", "docker images", "docker logs", "docker stats --no-stream", "df", "free", "uname",
+    "systemctl status", "systemctl is-active", "systemctl is-enabled", "systemctl list-timers",
+    "journalctl -u", "journalctl -n", "journalctl --since", "journalctl --no-pager",
+}
+for rule in perm["allow"]:
+    remote = re.match(r'Bash\(ssh -o BatchMode=yes homelab@[\w-]+ (.*)\)$', rule).group(1)
+    if "*" not in remote:
+        continue
+    m = re.fullmatch(r'"(.*) \*"', remote)
+    assert m and m.group(1) in reviewed and "*" not in m.group(1), rule
+# no rule may involve rclone with a wildcard, docker inspect, curl, a script path or bash -s
+for rule in perm["allow"]:
+    assert not ("rclone" in rule and "*" in rule), rule
+    assert not any(w in rule for w in ("inspect", "curl", "bash -s", "/opt/backups", "<")), rule
+EOF
+}
+
 test_unrelated_settings_keys_are_kept() {
     grep -q '"outputStyle": "default"' "${PROPOSED}" || fail "outputStyle must stay as in the live file"
 }
