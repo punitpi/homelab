@@ -1,10 +1,5 @@
 ---
 # ansible-lint configuration. Everything not listed here is enforced; each suppression says why.
-exclude_paths:
-  # Superseded by a single DNS role (issue #16). Two of them do not even parse as YAML.
-  - ansible/playbooks/configure-dns.yml
-  - ansible/playbooks/enable-tailscale-dns.yml
-  - ansible/playbooks/disable-tailscale-dns.yml
 skip_list:
   # Roles are named with hyphens (compose-deploy, rclone-mount, backup-automation) and referenced
   # by that name in site.yml, tags, docs and the Makefile. Renaming them is churn for no behaviour change.

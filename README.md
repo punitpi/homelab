@@ -101,8 +101,8 @@ Run `make help` for the full list.
 ## Repository layout
 
 ```
-ansible/          site.yml and roles: common, compose-deploy, rclone-mount, backup-automation
-  playbooks/      one-off playbooks (DNS, network priority)
+ansible/          site.yml and roles: common, compose-deploy, rclone-mount, backup-automation, dns, fan-control
+  playbooks/      one-off playbooks (network priority)
 inventory/        hosts.ini, group_vars (all.yml is vault-encrypted)
 env/              common.env, local.env, secrets.env (not in git), rclone-mounts.env
 stacks/           base, apps, cloud compose files

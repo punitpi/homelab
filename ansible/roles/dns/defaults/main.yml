@@ -1,0 +1,29 @@
+---
+# Whether the node accepts Tailscale DNS (MagicDNS) is `tailscale_accept_dns`, set per node in
+# inventory/host_vars/<node name>.yml. It is deliberately not defined here: a node without it keeps
+# whatever Tailscale is set to now. Behaviour per resolver stack: docs/DNS-CONFIGURATION.md.
+
+# Public servers used only when nothing else answers (systemd-resolved nodes only).
+# Quad9 first, then Cloudflare: the same order the old configure-dns playbook used.
+dns_fallback_servers:
+  - 9.9.9.9
+  - 149.112.112.112
+  - 1.1.1.1
+  - 1.0.0.1
+
+# Restarting a resolver can interrupt name resolution, so the role never does it unless this is
+# true. Without it a changed resolved drop-in takes effect at the next restart or reboot.
+dns_apply: false
+
+# Drop-ins the retired configure-dns playbook (tailscale-with-fallback.conf) and fix_dns.sh
+# (tailscale-dns-fix.conf) wrote. Removed by exact name; nothing else in the directory is touched.
+dns_stale_dropins:
+  - tailscale-with-fallback.conf
+  - tailscale-dns-fix.conf
+
+# Paths and commands. These are variables only so the tests can point them at temporary files.
+dns_resolv_conf: /etc/resolv.conf
+dns_resolved_dropin_dir: /etc/systemd/resolved.conf.d
+dns_dropin_name: homelab-dns.conf
+dns_tailscale_cmd: tailscale
+dns_systemctl_cmd: systemctl

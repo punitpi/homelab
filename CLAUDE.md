@@ -19,7 +19,7 @@ Homelab infrastructure-as-code: Ansible + Docker Compose on Raspberry Pis, Tails
 - **First-time setup of a node:** `docs/SETUP.md` (the README is now an overview and docs map).
 - **Rclone cloud mounts (audiobooks):** `docs/RCLONE-MOUNTS.md`
 - **Backup and restore code:** `scripts/backup_now.sh`, `scripts/restore_latest.sh`, `ansible/roles/backup-automation/`
-- **Cloud proxy:** `docs/CLOUD-PROXY-SETUP.md` · **DNS and TLS:** `docs/DNS-CONFIGURATION.md`, `docs/TAILSCALE-TLS-SETUP.md`, `docs/TRAEFIK-HTTPS-SETUP.md`
+- **Cloud proxy:** `docs/CLOUD-PROXY-SETUP.md` · **DNS and TLS:** `docs/DNS-CONFIGURATION.md` (neither node runs systemd-resolved; per-node `tailscale_accept_dns`, `make deploy-dns`, `make check-dns`), `docs/TAILSCALE-TLS-SETUP.md`, `docs/TRAEFIK-HTTPS-SETUP.md`
 - **SSH and sudo setup:** `docs/SSH-SETUP.md`, `docs/ANSIBLE-SUDO-SETUP.md`
 - **Operations, troubleshooting, testing:** `docs/OPERATIONS.md`, `docs/TROUBLESHOOTING.md`, `docs/TESTING.md`. Fan control (per-node `fan_profile`, `make deploy-fan-control`, `make check-fan`) is documented in `docs/OPERATIONS.md` ("Fan Control"). `make check` runs the CI guardrail (shellcheck, ansible-lint, validate in CI mode, `make test`); fix findings, and give every suppression a reason.
 - **Security model:** `SECURITY.md`

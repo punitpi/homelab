@@ -56,6 +56,13 @@
   roles:
     - role: rclone-mount
 
+- name: Configure DNS
+  hosts: rpi_nodes
+  become: true
+  tags: [dns]
+  roles:
+    - role: dns
+
 - name: Configure Fan Control
   hosts: rpi_nodes
   become: true

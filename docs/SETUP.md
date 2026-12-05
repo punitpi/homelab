@@ -74,9 +74,11 @@ Set the `homelab` user's password to the sudo password you will store in the vau
 On each node:
 
 ```bash
-sudo tailscale up --ssh --accept-routes --accept-dns --authkey=tskey-auth-XXXXX
+sudo tailscale up --ssh --accept-routes --authkey=tskey-auth-XXXXX
 tailscale ip -4
 ```
+
+Whether the node accepts Tailscale DNS (`--accept-dns`) is deliberately not part of the join command: it makes Tailscale take over `/etc/resolv.conf`, which suits a node where nothing else manages it (such as `ub-friend-blue`) but fights NetworkManager on a node like `merry`. After joining, set `tailscale_accept_dns` for the node in `inventory/host_vars/`, run `make deploy-dns target=<node> CHECK=1`, then `make check-dns`; see [DNS-CONFIGURATION.md](DNS-CONFIGURATION.md).
 
 In the Tailscale admin console, give each node a clear hostname and disable key expiry. The inventory addresses nodes by these MagicDNS hostnames, which can differ from the node name (for example node `rpi-home` has hostname `merry`). Tailscale must be running on the management machine for the names to resolve.
 
