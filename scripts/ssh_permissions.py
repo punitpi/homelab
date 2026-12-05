@@ -37,40 +37,50 @@ PREFIX = "ssh -o BatchMode=yes homelab@{host}"
 NODE_DIRS = ["rpi-home", "rpi-friend"]  # inventory node names: backups live in <remote>/<node>/
 BACKUP_ROOT = "b2-crypt:rpi-homelab-backup/"
 TAIL_COUNTS = [20, 50, 100, 200, 500]
+JOURNAL_UNITS = ["docker", "ssh", "tailscaled", "cron"]
+JOURNAL_COUNTS = [50, 100, 200]
 
 REMOTE_ALLOW = [
-    ("docker ps", "both"),
-    ("docker images", "both"),
+    ("docker ps", "exact"),
+    ("docker ps -a", "exact"),
+    ("docker ps --format 'table {{.Names}}\\t{{.Status}}'", "exact"),
+    ("docker ps -a --format 'table {{.Names}}\\t{{.Status}}'", "exact"),
+    ("docker images", "exact"),
     ("docker logs", "args"),
-    ("docker stats --no-stream", "both"),
+    ("docker stats --no-stream", "exact"),
     ("docker system df", "exact"),
     ("docker volume ls", "exact"),
     ("docker network ls", "exact"),
     ("docker version", "exact"),
     ("rclone listremotes", "exact"),
-    ("df", "both"),
-    ("free", "both"),
+    ("df", "exact"),
+    ("df -h", "exact"),
+    ("free", "exact"),
+    ("free -h", "exact"),
+    ("free -m", "exact"),
+    ("uname -a", "exact"),
     ("uptime", "exact"),
     ("hostname", "exact"),
-    ("uname", "both"),
     ("date", "exact"),
-    ("systemctl status", "args"),
-    ("systemctl is-active", "args"),
-    ("systemctl is-enabled", "args"),
-    ("systemctl list-timers", "both"),
     ("systemctl --failed", "exact"),
-    ("journalctl -u", "args"),
-    ("journalctl -n", "args"),
-    ("journalctl --since", "args"),
-    ("journalctl --no-pager", "args"),
+    ("systemctl list-timers", "exact"),
     ("cat /var/log/backup.log", "exact"),
 ]
+for _unit in JOURNAL_UNITS:
+    for _verb in ("status", "is-active", "is-enabled"):
+        REMOTE_ALLOW.append((f"systemctl {_verb} {_unit}", "exact"))
 # rclone listings: exact remote paths only (no flags, no other remote, no on-the-fly backend).
 for _cmd in ("lsd", "size"):
     REMOTE_ALLOW.append((f"rclone {_cmd} {BACKUP_ROOT}", "exact"))
 for _node in NODE_DIRS:
     for _cmd in ("lsd", "lsf", "size"):
         REMOTE_ALLOW.append((f"rclone {_cmd} {BACKUP_ROOT}{_node}/", "exact"))
+# journalctl: a fixed unit, count and shape, so no flag can be added. journalctl has many flags
+# that read other files or machines (--file, --root, --image, --directory, --cursor-file,
+# -M/--machine), so a flag denylist cannot be complete.
+for _unit in JOURNAL_UNITS:
+    for _n in JOURNAL_COUNTS:
+        REMOTE_ALLOW.append((f"journalctl -u {_unit} -n {_n} --no-pager", "exact"))
 # tail: a fixed count and one fixed file, so nothing can be inserted before the path.
 for _log in ("backup.log", "auth.log"):
     for _n in TAIL_COUNTS:
@@ -110,19 +120,10 @@ ASK_GUARDS = [
     # Write- or state-changing flags on otherwise read-only commands, and pointing a command at
     # another host or another journal.
     "ssh *--log-file*",
-    "ssh *systemctl* -H*",
-    "ssh *systemctl*--host*",
-    "ssh *journalctl* -D*",
-    "ssh *journalctl*--directory*",
-    "ssh *journalctl*--file*",
-    "ssh *journalctl*--root*",
-    "ssh *journalctl*--vacuum*",
-    "ssh *journalctl*--rotate*",
-    "ssh *journalctl*--flush*",
-    "ssh *journalctl*--sync*",
-    "ssh *journalctl*--setup-keys*",
-    "ssh *journalctl*--relinquish*",
-    "ssh *journalctl*--update-catalog*",
+    "ssh *docker* -H*",
+    "ssh *--host*",
+    "ssh *--context*",
+    "ssh *docker*--config*",
 ]
 
 

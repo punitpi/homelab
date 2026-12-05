@@ -36,15 +36,11 @@ assert all(r.startswith("Bash(ssh ") for r in perm["ask"]), "guards must be ssh-
 EOF
 }
 
-test_the_only_wildcards_in_allow_rules_are_trailing_stars_on_read_only_subcommands() {
+test_the_only_wildcard_in_the_allow_rules_is_docker_logs() {
     python3 - "${PROPOSED}" << 'EOF' || fail "an allow rule has a wildcard outside the reviewed list"
 import json, re, sys
 perm = json.load(open(sys.argv[1]))["permissions"]
-reviewed = {  # remote command prefixes that may end in " *" (args after the subcommand)
-    "docker ps", "docker images", "docker logs", "docker stats --no-stream", "df", "free", "uname",
-    "systemctl status", "systemctl is-active", "systemctl is-enabled", "systemctl list-timers",
-    "journalctl -u", "journalctl -n", "journalctl --since", "journalctl --no-pager",
-}
+reviewed = {"docker logs"}  # the one remote command prefix that may end in " *" (args after it)
 for rule in perm["allow"]:
     remote = re.match(r'Bash\(ssh -o BatchMode=yes homelab@[\w-]+ (.*)\)$', rule).group(1)
     if "*" not in remote:
@@ -55,6 +51,8 @@ for rule in perm["allow"]:
 for rule in perm["allow"]:
     assert not ("rclone" in rule and "*" in rule), rule
     assert not any(w in rule for w in ("inspect", "curl", "bash -s", "/opt/backups", "<")), rule
+    assert not ("journalctl" in rule and "*" in rule), rule
+    assert not ("systemctl" in rule and "*" in rule), rule
 EOF
 }
 

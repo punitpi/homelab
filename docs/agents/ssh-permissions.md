@@ -57,24 +57,24 @@ should write the canonical form; add a line to `CLAUDE.md` if you want that stat
 
 | Remote command | Form | Why |
 | --- | --- | --- |
-| `docker ps`, `docker images`, `docker stats --no-stream` | trailing ` *` | Listing. |
-| `docker logs *` | trailing ` *` | Reading. App logs can contain secrets an app printed. |
-| `docker system df`, `volume ls`, `network ls`, `version` | exact | Listing. |
+| `docker ps`, `docker ps -a`, the `--format 'table {{.Names}}\t{{.Status}}'` variants of both, `docker images`, `docker stats --no-stream`, `docker system df`, `docker volume ls`, `docker network ls`, `docker version` | exact | Listing. |
+| `docker logs *` | trailing ` *` | **The only wildcard.** Reading. App logs can contain secrets an app printed. |
 | `rclone listremotes` | exact | Lists configured remote names only. |
 | `rclone lsd` and `rclone size` on `b2-crypt:rpi-homelab-backup/`; `lsd`, `lsf`, `size` on `.../rpi-home/` and `.../rpi-friend/` | exact | Fixed remote and path, no flags, no other backend. |
-| `df`, `free`, `uname` | trailing ` *` | Status. |
-| `uptime`, `hostname`, `date` | exact | Status. |
-| `systemctl status *`, `is-active *`, `is-enabled *`, `list-timers *`; `systemctl --failed` | trailing ` *` / exact | Read-only subcommands. |
-| `journalctl -u *`, `-n *`, `--since *`, `--no-pager *` | trailing ` *` | Reading. Write and redirect flags are guarded. |
+| `df`, `df -h`, `free`, `free -h`, `free -m`, `uname -a`, `uptime`, `hostname`, `date` | exact | Status. |
+| `systemctl status`, `is-active`, `is-enabled` for `docker`, `ssh`, `tailscaled`, `cron`; `systemctl list-timers`; `systemctl --failed` | exact | Read-only verbs on fixed units. |
+| `journalctl -u <unit> -n <50\|100\|200> --no-pager` for the same four units | exact | Fixed shape: no flag can be appended. |
 | `tail -n N /var/log/backup.log` and `/var/log/auth.log`, N in 20, 50, 100, 200, 500 | exact | A fixed count and file, so no other path can be added. |
 | `cat /var/log/backup.log` | exact | Same. |
 
-The only wildcards in the allow rules are those trailing ` *` on read-only subcommands, enforced by
-`tests/test_ssh_permissions.sh`.
+Every allow rule is exact text except `docker logs *`, enforced by `tests/test_ssh_permissions.sh`.
+The consequence is that a different unit, count or flag prompts; extend the lists in
+`scripts/ssh_permissions.py` (`JOURNAL_UNITS`, `JOURNAL_COUNTS`, `TAIL_COUNTS`, `NODE_DIRS`).
 
 **Not auto-allowed on purpose** (each prompts): `docker inspect`, `curl`, `rclone ls/lsf/about/cat`
-and rclone with any flag, any `tail` or `cat` of another file, piping a repo script into
-`'bash -s'`, running `/opt/backups/*.sh`. Reasons in the next section.
+and rclone with any flag, any `tail` or `cat` of another file, `journalctl` with any other flag,
+shape or unit, `systemctl` with any flag, piping a repo script into `'bash -s'`, running
+`/opt/backups/*.sh`. Reasons in the next section.
 
 **Ask rules (guards).** An `ask` rule beats an `allow` rule, so these turn an allowed command into a
 prompt. They apply to every ssh command.
@@ -86,9 +86,9 @@ prompt. They apply to every ssh command.
 | `*docker inspect*` | Prints container environment variables (DB passwords). |
 | `*.env*` `*secret*` `*rclone.conf*` `*.ssh*` `*/etc/*` `*/proc/*` `*..*` | Secret-bearing paths and traversal, if an argument slot ever names a path. |
 | `* -f *` `*--follow*` | Commands that never exit would hang the session. Not a safety rule. |
-| `*--log-file*`; `systemctl` with `-H`/`--host`; `journalctl` with `-D`, `--directory`, `--file`, `--root`, `--vacuum`, `--rotate`, `--flush`, `--sync`, `--setup-keys`, `--relinquish`, `--update-catalog` | Flags that write, change journal state or point the command somewhere else. |
+| `*--log-file*`, `*docker* -H*`, `*--host*`, `*--context*`, `*docker*--config*` | Backstop for the `docker logs *` wildcard: flags that write a file or point docker at another daemon or config. A denylist, so incomplete by nature (known hole 3). |
 
-## Security review findings (all five fixed in this version)
+## Security review findings (all six fixed in this version)
 
 | # | Finding | Fix |
 | --- | --- | --- |
@@ -97,6 +97,8 @@ prompt. They apply to every ssh command.
 | 3 | `tail -n * /var/log/x` let the `*` carry extra paths | Fixed counts, exact text. |
 | 4 | `curl http://localhost:*` let `-o`, a second URL or other flags follow | Dropped entirely; curl prompts. |
 | 5 | `'bash -s' < scripts/check_*.sh` pins the file name, not the content, so editing the script changes what runs on the node unprompted | Dropped; prompts. `/opt/backups/backup_preflight.sh` is also not allowed: `ls -ld` over ssh shows `/opt/backups` and the script are owned by `homelab`, the ssh user, not root. To make a script auto-allowable, install it from Ansible root-owned (mode 0755, in a root-owned directory) and add an exact rule for it. |
+
+| 6 | The `journalctl` rules ended in `*` and leaned on a flag denylist that missed `--cursor-file`, `--image`, `-M`, `--machine` (read other files or machines) | Rules pinned to a unit, a count and `--no-pager`, no wildcard, no journalctl guards. The same pinning applies to `systemctl` (a denylist would miss `-M`, `--root`). |
 
 Each attack is a PROMPT line in `tests/ssh_permissions_corpus.tsv`.
 
@@ -158,14 +160,16 @@ Does not stop (known holes):
 
 1. **Secrets in logs.** `docker logs` and `journalctl` print whatever the apps and services logged,
    including secrets an app printed. Your CLAUDE.md rule against reading secrets is the only protection.
-2. **Early-closing the quote.** `ssh ... "docker ps " "-oProxyCommand=echo X" ""` matches
-   `"docker ps *"` and is allowed. Checked harmless: `ssh -G` with that form does not set a
+2. **Early-closing the quote.** `ssh ... "docker logs " "-oProxyCommand=echo X" ""` matches
+   `"docker logs *"` and is allowed. Checked harmless: `ssh -G` with that form does not set a
    `ProxyCommand` (OpenSSH stops reading options at the first word after the host), so the extra
-   words become arguments to the remote `docker ps`. A different ssh client could differ; this was
+   words become arguments to the remote `docker logs`. A different ssh client could differ; this was
    checked only against the OpenSSH on this Mac.
-3. **Read-only on this list is by my reading of each command.** `docker logs *`, `docker ps *`,
-   `journalctl -u *` and similar take arbitrary further arguments; I checked flags that write or
-   point elsewhere and guarded them, but a flag I did not know about would pass.
+3. **`docker logs *` is the one wildcard and rests on a denylist.** It takes further arguments
+   (`--tail`, `--since`, a container name). I guarded flags that write or retarget docker
+   (`--log-file`, `-H`, `--host`, `--context`, `--config`), but a flag I did not know about would
+   pass. If you do not want that, delete the rule and let `docker logs` prompt, or pin
+   `docker logs --tail 100 <container>` per container.
 4. **Not a boundary.** Per the docs a Bash rule matches text, not intent. Other spellings of ssh
    prompt only because no allow rule matches them. For a hard boundary use a PreToolUse hook or the
    sandbox.
@@ -201,8 +205,8 @@ for that exact command into your settings, outside this review.
 - `scripts/ssh_permissions.py check` is a **model** of the matching rules, not Claude Code.
 - **Live check against the real engine, done.** The generated JSON (with `ssh` renamed `fssh`) was
   run through Claude Code 2.1.329 (`claude -p`, default mode, `--setting-sources local`, so only that
-  file) with a stub `fssh` that only echoes. All 124 corpus commands that do not use `/usr/bin/ssh`,
-  `scp` or `sh -c` were run, each as its own Bash call: every ALLOW ran, and no PROMPT ran.
+  file) with a stub `fssh` that only echoes. The 155 corpus commands (158 lines, minus the three that use `/usr/bin/ssh`,
+  `scp` or `sh -c`) were run, each as its own Bash call: every ALLOW ran, and no PROMPT ran.
   Refusals came as "requires approval", "needs approval", "blocked" (input redirect from
   `/tmp/evil.sh`) or a background-operator rejection (`&`). A first model of mine was wrong about
   three things and was corrected from these runs: ask rules apply per subcommand, `2>&1` is ignored
