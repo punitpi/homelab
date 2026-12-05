@@ -32,6 +32,19 @@
         stack_name: apps
       when: apps_enabled_check.rc == 0
 
+# Only where home_stack_enabled is true (inventory/host_vars); independent of APPS_ENABLED and
+# failover. The home role's checks run first and refuse, naming the node, before anything changes;
+# the common role is deliberately not run here, so a refused node is left exactly as it was.
+- name: Deploy Home Stack
+  hosts: rpi_nodes
+  become: true
+  tags: [home]
+  roles:
+    - role: home
+    - role: compose-deploy
+      vars:
+        stack_name: home
+
 - name: Deploy Cloud Stack
   hosts: cloud_nodes
   become: true

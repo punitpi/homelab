@@ -1,0 +1,31 @@
+---
+# The home stack runs only on a node with `home_stack_enabled: true` in
+# inventory/host_vars/<node name>.yml (only rpi-home). It is independent of APPS_ENABLED and of
+# failover. Anywhere else the role refuses before changing anything.
+home_stack_enabled: false
+
+# Where the stack secrets come from, in the same order as the common role: the vault's
+# vault_stack_secrets when it is set, otherwise this git-ignored file on the management machine.
+home_local_secrets_file: '{{ playbook_dir }}/../env/secrets.env'
+
+# Mosquitto users and the stack secret holding each one's password. The password file on the node
+# holds exactly these users.
+home_mosquitto_users:
+  - { name: homeassistant, secret: MOSQUITTO_HOMEASSISTANT_PASSWORD }
+  - { name: zigbee2mqtt, secret: MOSQUITTO_ZIGBEE2MQTT_PASSWORD }
+
+# Every stack secret the home stack needs. A missing, empty or placeholder (your-...) value stops
+# the run before any change.
+home_required_secrets: "{{ home_mosquitto_users | map(attribute='secret') | list }}"
+
+# Mosquitto's own data and configuration, inside app data so the nightly backup covers them.
+home_mosquitto_dir: '{{ APPDATA_PATH }}/mosquitto'
+
+# The uid and gid the eclipse-mosquitto image runs the broker as (its Dockerfile creates user
+# mosquitto as 1883:1883, and its entrypoint chowns /mosquitto/data to them on every start).
+home_mosquitto_uid: 1883
+home_mosquitto_gid: 1883
+
+# Command used to restart Mosquitto after its configuration changes. A variable only so the tests
+# can replace it.
+home_docker_cmd: docker

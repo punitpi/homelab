@@ -1,0 +1,7 @@
+---
+# Mosquitto reads its listeners and password file at start. Handlers run at the end of the play,
+# after compose-deploy has created the container, so this also works on a first deploy.
+- name: Restart Mosquitto
+  ansible.builtin.command:
+    argv: ['{{ home_docker_cmd }}', restart, mosquitto]
+  changed_when: true

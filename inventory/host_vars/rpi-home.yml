@@ -8,6 +8,11 @@ node_timezone: Europe/Vienna
 # Apply with: make deploy-dns target=rpi-home   (CHECK=1 to preview). See docs/DNS-CONFIGURATION.md.
 tailscale_accept_dns: false
 
+# The home stack (Home Assistant, Zigbee2MQTT, Mosquitto, Matter server) runs only here: merry
+# holds the Zigbee coordinator. Independent of APPS_ENABLED; `make failover` never moves it, and
+# rpi-friend must never get this flag. Deploy with: make deploy-home target=rpi-home  (CHECK=1 to preview).
+home_stack_enabled: true
+
 # Fan on merry (rpi-home). Wiring: red to pin 4 (5 V), black to pin 6 (GND), blue (control) to
 # pin 12 = GPIO 18, a hardware-PWM pin. rpi-friend deliberately has no fan_profile.
 # Apply with: make deploy-fan-control target=rpi-home   (CHECK=1 to preview). Needs a reboot to take effect.

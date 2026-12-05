@@ -35,7 +35,7 @@ _Avoid_: promotion, switchover
 ## Stacks
 
 **Stack**:
-A named group of containers deployed together to a node: base, apps or cloud.
+A named group of containers deployed together to a node: base, apps, home or cloud.
 _Avoid_: service, project, deployment
 
 **Base stack**:
@@ -43,6 +43,10 @@ The stack every Raspberry Pi node runs: reverse proxy, database and cache.
 
 **Apps stack**:
 The stack of user-facing apps, run only on the active node.
+
+**Home stack**:
+The home-automation containers (Home Assistant, Zigbee2MQTT, the Mosquitto MQTT broker and the Matter server), run only on the node that holds the Zigbee coordinator. Enabled per node in the inventory (`home_stack_enabled`), independent of the active node: a failover never moves it.
+_Avoid_: home automation stack, HA stack, smart-home stack
 
 ## Hardware
 
