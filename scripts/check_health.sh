@@ -1,5 +1,6 @@
 #!/bin/bash
-# Runs ON a node (piped over ssh by `make check-health`): one health report for base and apps.
+# Runs ON a node (piped over ssh by `make check-health`): one health report for every stack
+# deployed there (base, apps where enabled, and any other, such as home).
 #
 # The set of services is derived from the compose files deployed on the node
 # (${STACKS_PATH}/<stack>/compose.yml), so adding a service to a compose file is all it takes
@@ -8,6 +9,10 @@
 #   - each published port: an HTTP answer for a routed service, a TCP connect otherwise
 #   - each Traefik router hostname (Host(`...`) label), through this node's Traefik, to tell
 #     "the app is down" from "the app is up but Traefik is not routing to it"
+# A service with network_mode: host publishes nothing to derive from, so it declares its probe
+# in labels only this check reads: homelab.health.port (HTTP when a host is declared, TCP
+# otherwise) and optionally homelab.health.host (a hostname such as ha.${DOMAIN}, probed
+# through Traefik). Without homelab.health.port it is listed as unchecked, never skipped.
 # A service that is still starting is retried, so slow Pi boots are not reported as DOWN.
 # Every failure is named with its endpoint and likely causes. Exit status: 0 healthy, 1 a
 # service failed, 2 the check could not run. See docs/HEALTH-CHECKS.md.
